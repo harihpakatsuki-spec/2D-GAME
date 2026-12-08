@@ -11,9 +11,11 @@ const menuPanelsElement = document.querySelector("#menu-panels");
 const menuPanelButtons = [...document.querySelectorAll("[data-menu-panel]")];
 const menuPanels = [...document.querySelectorAll(".menu-panel")];
 const menuLevelButtons = [...document.querySelectorAll("[data-menu-level]")];
+const menuLevelStatusElements = [...document.querySelectorAll("[data-menu-level-status]")];
 const menuBackButtons = [...document.querySelectorAll("[data-menu-back]")];
 const openMainMenuButton = document.querySelector("#open-main-menu-button");
 const scoreElement = document.querySelector("#score");
+const studyPointsElement = document.querySelector("#study-points");
 const levelNumberElement = document.querySelector("#level-number");
 const levelNameElement = document.querySelector("#level-name");
 const levelGuideElement = document.querySelector("#level-guide");
@@ -58,11 +60,23 @@ const resultTimeElement = document.querySelector("#result-time");
 const resultSpoolElement = document.querySelector("#result-spool");
 const resultSeamsElement = document.querySelector("#result-seams");
 const resultMotesElement = document.querySelector("#result-motes");
+const resultScoreElement = document.querySelector("#result-score");
+const resultStarsElement = document.querySelector("#result-stars");
+const resultBestScoreElement = document.querySelector("#result-best-score");
+const resultInvalidMovesElement = document.querySelector("#result-invalid-moves");
+const resultScoreBreakdownElement = document.querySelector("#result-score-breakdown");
 const nextLevelNoteElement = document.querySelector("#next-level-note");
 const nextLevelButton = document.querySelector("#next-level-button");
 const resultRestartButton = document.querySelector("#result-restart-button");
 
 const TARGET_COUNT = 5;
+const PROGRESS_STORAGE_KEY = "umbra-penumbra-observatory-progress-v1";
+const SEAM_POINT_REWARD = 500;
+const TIME_POINT_REWARD = 10;
+const CLEAN_RUN_BONUS = 300;
+const INVALID_MOVE_PENALTY = 50;
+const MAX_STARS = 3;
+const STAR_THRESHOLDS = [0.65, 0.85];
 const PENUMBRA_POST_TUTORIAL_GRACE = 12;
 const PENUMBRA_CYCLE_DURATION = 18;
 const PENUMBRA_WARNING_DURATION = 3;
@@ -157,6 +171,14 @@ const state = {
   gameState: GAME_STATES.MENU,
   resumeGameState: null,
   score: 0,
+  points: 0,
+  seamPoints: 0,
+  timeBonus: 0,
+  cleanRunBonus: 0,
+  invalidPenalty: 0,
+  invalidMoves: 0,
+  penumbraContacts: 0,
+  starsEarned: 0,
   remainingTime: LEVELS[0].duration,
   spoolWarnings: new Set(),
   movesUsed: 0,
@@ -173,6 +195,146 @@ const state = {
   victoryElapsed: 0,
   penumbraEventKey: ""
 };
+let progress = createDefaultProgress();
+let progressStorageWarning = "";
+
+function createDefaultProgress() {
+  return {
+    version: 1,
+    unlockedLevel: 1,
+    levels: LEVELS.map(() => ({
+      bestScore: 0,
+      bestStars: 0,
+      completed: false
+    }))
+  };
+}
+
+function getMaximumStudyScore(levelNumber) {
+  const level = LEVELS[levelNumber - 1];
+  return level.bobbins.length * SEAM_POINT_REWARD
+    + Math.floor(level.duration) * TIME_POINT_REWARD
+    + CLEAN_RUN_BONUS;
+}
+
+function reportSavedProgressIssue(message) {
+  progressStorageWarning = message;
+  console.warn(message);
+  setMessage(message, "warning");
+}
+
+function sanitizeProgress(savedProgress) {
+  const cleanProgress = createDefaultProgress();
+  if (!savedProgress || typeof savedProgress !== "object" || savedProgress.version !== 1) {
+    reportSavedProgressIssue("Saved progress was incompatible; a fresh observatory record will be used.");
+    return cleanProgress;
+  }
+  if (!Array.isArray(savedProgress.levels)) {
+    reportSavedProgressIssue("Saved progress was incomplete; a fresh observatory record will be used.");
+    return cleanProgress;
+  }
+
+  let highestUnlockedLevel = 1;
+  let hasInvalidRecord = savedProgress.levels.length !== LEVELS.length;
+  let previousLevelCompleted = true;
+  LEVELS.forEach((_, index) => {
+    const savedRecord = savedProgress.levels[index];
+    if (!savedRecord || typeof savedRecord !== "object") {
+      hasInvalidRecord = true;
+      return;
+    }
+    const record = cleanProgress.levels[index];
+    if (Number.isFinite(savedRecord.bestScore)) {
+      const maximumScore = getMaximumStudyScore(index + 1);
+      if (!Number.isInteger(savedRecord.bestScore)
+        || savedRecord.bestScore < 0
+        || savedRecord.bestScore > maximumScore) {
+        hasInvalidRecord = true;
+      }
+      record.bestScore = clamp(
+        Math.floor(savedRecord.bestScore),
+        0,
+        maximumScore
+      );
+    } else {
+      hasInvalidRecord = true;
+    }
+    if (Number.isInteger(savedRecord.bestStars)) {
+      if (savedRecord.bestStars < 0 || savedRecord.bestStars > MAX_STARS) {
+        hasInvalidRecord = true;
+      }
+      record.bestStars = clamp(savedRecord.bestStars, 0, MAX_STARS);
+    } else {
+      hasInvalidRecord = true;
+    }
+    if (typeof savedRecord.completed === "boolean") {
+      record.completed = savedRecord.completed;
+    } else {
+      hasInvalidRecord = true;
+    }
+    if (record.completed && !previousLevelCompleted) {
+      record.completed = false;
+      hasInvalidRecord = true;
+    }
+    if (record.completed) {
+      if (record.bestStars === 0) hasInvalidRecord = true;
+      record.bestStars = Math.max(1, record.bestStars);
+      highestUnlockedLevel = Math.max(highestUnlockedLevel, Math.min(LEVELS.length, index + 2));
+    } else if (record.bestStars > 0) {
+      record.bestStars = 0;
+      hasInvalidRecord = true;
+    }
+    previousLevelCompleted = record.completed;
+  });
+  cleanProgress.unlockedLevel = highestUnlockedLevel;
+  if (!Number.isInteger(savedProgress.unlockedLevel)
+    || savedProgress.unlockedLevel !== highestUnlockedLevel) {
+    hasInvalidRecord = true;
+  }
+  if (hasInvalidRecord) {
+    reportSavedProgressIssue("Some saved progress was invalid; usable level records were kept.");
+  }
+  return cleanProgress;
+}
+
+function reportProgressStorageError(operation, error) {
+  progressStorageWarning = "Progress storage is unavailable; scores will only be kept for this visit.";
+  console.error(`Unable to ${operation} observatory progress in localStorage.`, error);
+  setMessage(progressStorageWarning, "warning");
+}
+
+function loadProgress() {
+  let serializedProgress;
+  try {
+    serializedProgress = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+  } catch (error) {
+    reportProgressStorageError("read", error);
+    return createDefaultProgress();
+  }
+  if (serializedProgress === null) return createDefaultProgress();
+
+  let savedProgress;
+  try {
+    savedProgress = JSON.parse(serializedProgress);
+  } catch (error) {
+    progressStorageWarning = "Saved progress was unreadable; a fresh observatory record will be used.";
+    console.error("Unable to parse saved observatory progress.", error);
+    setMessage(progressStorageWarning, "warning");
+    return createDefaultProgress();
+  }
+  return sanitizeProgress(savedProgress);
+}
+
+function saveProgress() {
+  try {
+    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progress));
+    progressStorageWarning = "";
+    return true;
+  } catch (error) {
+    reportProgressStorageError("save", error);
+    return false;
+  }
+}
 
 function isGameplayActive() {
   return state.gameState === GAME_STATES.TUTORIAL
@@ -859,6 +1021,7 @@ function requestBobbinMove(bobbin, target) {
     if (bobbin && state.bobbins.includes(bobbin)) {
       if (rejection === "charge-conflict") playChargeFeedbackSound(bobbin.charge, true);
       showRailFeedback(bobbin, target, rejection);
+      registerInvalidMovement();
     }
     return false;
   }
@@ -866,6 +1029,7 @@ function requestBobbinMove(bobbin, target) {
   const moveLimit = getCurrentLevel().moveLimit;
   if (moveLimit !== null && state.movesUsed >= moveLimit) {
     setMessage(`Level ${formatLevelNumber(state.level)} movement limit reached. Reset the challenge to try another route.`);
+    registerInvalidMovement();
     return false;
   }
 
@@ -890,6 +1054,7 @@ function requestBobbinMove(bobbin, target) {
 }
 
 function registerPenumbraContact(bobbin, hazard) {
+  state.penumbraContacts += 1;
   const impactPosition = { ...bobbin.currentPosition };
   spawnParticleBurst(
     getRailX(impactPosition),
@@ -949,6 +1114,8 @@ function updateBobbins(deltaTime) {
         bobbin.stitched = true;
         bobbin.movementState = "locked";
         bobbin.confirmationTime = 1.5;
+        state.seamPoints += SEAM_POINT_REWARD;
+        addStudyPoints(SEAM_POINT_REWARD);
         playSeamLockSound();
         spawnParticleBurst(
           getRailX(bobbin.currentPosition),
@@ -962,7 +1129,10 @@ function updateBobbins(deltaTime) {
         if (complete) {
           completeLevel();
         } else {
-          setMessage(`Seam ${stitchedCount}/${state.bobbins.length} stitched. Select the other bobbin and follow its target in the HUD.`, "success");
+          setMessage(
+            `Seam ${stitchedCount}/${state.bobbins.length} stitched · +${SEAM_POINT_REWARD} points. Select the next bobbin.`,
+            "success"
+          );
         }
       }
       return;
@@ -1025,13 +1195,99 @@ function placeMotes(motes) {
 function updateMenuLevelSelection() {
   const level = LEVELS[state.level - 1];
   menuSelectedLevelElement.textContent = `Level ${formatLevelNumber(state.level)} · ${level.name}`;
-  menuLevelButtons.forEach((button) => {
-    button.setAttribute("aria-pressed", String(Number(button.dataset.menuLevel) === state.level));
-  });
+  updateMenuProgress();
   menuPlayButton.textContent = state.gameState === GAME_STATES.PAUSED
     && isGameplayState(state.resumeGameState)
     ? "Resume study"
     : "Play";
+}
+
+function updateMenuProgress() {
+  menuLevelButtons.forEach((button) => {
+    const levelNumber = Number(button.dataset.menuLevel);
+    const record = progress.levels[levelNumber - 1];
+    const unlocked = levelNumber <= progress.unlockedLevel;
+    const status = menuLevelStatusElements.find(
+      (element) => Number(element.dataset.menuLevelStatus) === levelNumber
+    );
+    button.disabled = !unlocked;
+    button.setAttribute("aria-pressed", String(levelNumber === state.level));
+    if (status) {
+      const stars = `${"★".repeat(record.bestStars)}${"☆".repeat(MAX_STARS - record.bestStars)}`;
+      status.textContent = unlocked
+        ? `${record.completed ? "Completed" : "Unlocked"} · Best ${formatPoints(record.bestScore)} · ${stars}`
+        : `Locked · Complete Level ${formatLevelNumber(levelNumber - 1)} first`;
+    }
+  });
+}
+
+function formatPoints(points) {
+  return Math.max(0, Math.floor(points)).toLocaleString("en-US");
+}
+
+function formatStarRating(stars) {
+  return `${"★".repeat(stars)}${"☆".repeat(MAX_STARS - stars)}`;
+}
+
+function updateStudyPoints() {
+  studyPointsElement.textContent = formatPoints(state.points);
+}
+
+function addStudyPoints(points) {
+  state.points = Math.max(0, state.points + points);
+  updateStudyPoints();
+}
+
+function registerInvalidMovement() {
+  if (!isGameplayActive()) return;
+  state.invalidMoves += 1;
+  const pointsLost = Math.min(INVALID_MOVE_PENALTY, state.points);
+  state.invalidPenalty += pointsLost;
+  state.points -= pointsLost;
+  updateStudyPoints();
+  const movementMessage = messageElement.textContent;
+  const penaltyMessage = pointsLost > 0
+    ? `−${pointsLost} points.`
+    : "Score cannot fall below zero.";
+  setMessage(
+    `${movementMessage} Invalid move ${state.invalidMoves}; ${penaltyMessage}`,
+    messageElement.dataset.tone || "warning"
+  );
+}
+
+function calculateStarRating(levelNumber, points) {
+  const scoreRatio = points / getMaximumStudyScore(levelNumber);
+  return Math.min(
+    MAX_STARS,
+    1 + STAR_THRESHOLDS.filter((threshold) => scoreRatio >= threshold).length
+  );
+}
+
+function recordLevelResult(completed) {
+  const record = progress.levels[state.level - 1];
+  record.bestScore = Math.max(record.bestScore, state.points);
+  if (completed) {
+    record.completed = true;
+    record.bestStars = Math.max(record.bestStars, state.starsEarned);
+    progress.unlockedLevel = Math.max(
+      progress.unlockedLevel,
+      Math.min(LEVELS.length, state.level + 1)
+    );
+  }
+  updateMenuProgress();
+  return saveProgress();
+}
+
+function resetStudyScoring() {
+  state.points = 0;
+  state.seamPoints = 0;
+  state.timeBonus = 0;
+  state.cleanRunBonus = 0;
+  state.invalidPenalty = 0;
+  state.invalidMoves = 0;
+  state.penumbraContacts = 0;
+  state.starsEarned = 0;
+  updateStudyPoints();
 }
 
 function closeMenuPanels() {
@@ -1089,7 +1345,9 @@ function openMainMenu() {
 }
 
 function selectMenuLevel(levelNumber) {
-  if (!Number.isInteger(levelNumber) || levelNumber < 1 || levelNumber > LEVELS.length) return;
+  if (!Number.isInteger(levelNumber)
+    || levelNumber < 1
+    || levelNumber > progress.unlockedLevel) return;
   if (state.level !== levelNumber) {
     state.level = levelNumber;
     resetGame();
@@ -1126,6 +1384,7 @@ function startGame() {
   hideResultScreen();
   startButton.disabled = false;
   state.score = 0;
+  resetStudyScoring();
   state.elapsed = 0;
   state.victoryElapsed = 0;
   state.spoolWarnings = new Set();
@@ -1174,6 +1433,7 @@ function resetGame() {
   hideResultScreen();
   startButton.disabled = false;
   state.score = 0;
+  resetStudyScoring();
   state.elapsed = 0;
   state.victoryElapsed = 0;
   state.spoolWarnings = new Set();
@@ -1208,6 +1468,7 @@ function endLevel() {
   transitionGameState(GAME_STATES.GAME_OVER);
   playFailureSound();
   state.remainingTime = 0;
+  recordLevelResult(false);
   updateTimerDisplay();
   updatePenumbraNotice();
   setStatus("Spool empty", false);
@@ -1259,6 +1520,23 @@ function showResultScreen() {
   resultSpoolElement.textContent = formatDuration(Math.ceil(state.remainingTime));
   resultSeamsElement.textContent = `${stitchedCount}/${state.bobbins.length}`;
   resultMotesElement.textContent = `${state.score}/${TARGET_COUNT}`;
+  resultScoreElement.textContent = formatPoints(state.points);
+  resultStarsElement.textContent = formatStarRating(state.starsEarned);
+  resultBestScoreElement.textContent = formatPoints(progress.levels[state.level - 1].bestScore);
+  resultInvalidMovesElement.textContent = String(state.invalidMoves);
+  resultScoreBreakdownElement.textContent = [
+    `Seams +${formatPoints(state.seamPoints)}`,
+    `Time +${formatPoints(state.timeBonus)}`,
+    `Shadow-free +${formatPoints(state.cleanRunBonus)}`,
+    `Invalid −${formatPoints(state.invalidPenalty)}`
+  ].join(" · ");
+  nextLevelNoteElement.textContent = isLevelComplete
+    ? `Level ${formatLevelNumber(state.level + 1)} unlocked. Your best score and stars are saved in this browser.`
+    : "";
+  nextLevelNoteElement.hidden = !isLevelComplete;
+  if (progressStorageWarning) {
+    resultMessageElement.textContent += ` ${progressStorageWarning}`;
+  }
   nextLevelButton.hidden = !isLevelComplete;
   resultRestartButton.hidden = !isFinalVictory && isVictory;
   resultRestartButton.textContent = isFinalVictory ? "Play Again" : "Restart Level";
@@ -1270,6 +1548,11 @@ function showResultScreen() {
 
 function completeLevel() {
   if (!isGameplayActive() || !state.patternComplete) return;
+  state.timeBonus = Math.floor(state.remainingTime) * TIME_POINT_REWARD;
+  state.cleanRunBonus = state.penumbraContacts === 0 ? CLEAN_RUN_BONUS : 0;
+  addStudyPoints(state.timeBonus + state.cleanRunBonus);
+  state.starsEarned = calculateStarRating(state.level, state.points);
+  recordLevelResult(true);
   const nextState = state.level < LEVELS.length
     ? GAME_STATES.LEVEL_COMPLETED
     : GAME_STATES.FINAL_VICTORY;
@@ -1286,7 +1569,10 @@ function completeLevel() {
   state.penumbraEventKey = "";
   updatePenumbraNotice();
   setStatus(nextState === GAME_STATES.FINAL_VICTORY ? "Final victory" : "Level complete", true);
-  setMessage(`Every seam is stitched. Level ${formatLevelNumber(state.level)} is complete.`, "success");
+  setMessage(
+    `Every seam is stitched. ${formatPoints(state.points)} points · ${formatStarRating(state.starsEarned)}.`,
+    "success"
+  );
   startButton.textContent = nextState === GAME_STATES.FINAL_VICTORY ? "Final victory" : "Level complete";
   startButton.disabled = true;
   showResultScreen();
@@ -1502,18 +1788,22 @@ function moveSelectedBobbin(direction) {
   }
   if (bobbin.penumbraLockTime > 0) {
     setMessage(`Bobbin ${bobbin.id.slice(-3)} is recovering from the shadow for ${bobbin.penumbraLockTime.toFixed(1)} more seconds.`);
+    registerInvalidMovement();
     return false;
   }
   if (bobbin.movementState === "stitching") {
     setMessage(`Bobbin ${bobbin.id.slice(-3)} is being stitched and cannot move.`);
+    registerInvalidMovement();
     return false;
   }
   if (bobbin.locked) {
     showRailFeedback(bobbin, bobbin.assignedTarget, "locked");
+    registerInvalidMovement();
     return false;
   }
   if (bobbin.movementState === "moving") {
     showRailFeedback(bobbin, bobbin.targetPosition, "already-moving");
+    registerInvalidMovement();
     return false;
   }
   let target;
@@ -1525,6 +1815,7 @@ function moveSelectedBobbin(direction) {
     const nextIndex = currentIndex + (direction === "left" ? -1 : 1);
     if (currentIndex < 0 || nextIndex < 0 || nextIndex >= trackPositions.length) {
       setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the horizontal rail boundary.`, "warning");
+      registerInvalidMovement();
       return false;
     }
     target = {
@@ -1536,6 +1827,7 @@ function moveSelectedBobbin(direction) {
     const nextIndex = currentIndex + (direction === "up" ? -1 : 1);
     if (currentIndex < 0 || nextIndex < 0 || nextIndex >= BOBBIN_RAILS.length) {
       setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the vertical rail boundary.`, "warning");
+      registerInvalidMovement();
       return false;
     }
     target = {
@@ -2693,6 +2985,9 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("resize", resizeCanvas);
 bindDirectionButtons();
 bindAudioControls();
+progress = loadProgress();
+updateMenuProgress();
+updateStudyPoints();
 state.bobbins = createBobbins();
 updateLevelHud();
 updatePatternProgress();

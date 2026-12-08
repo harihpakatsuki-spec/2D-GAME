@@ -39,6 +39,10 @@
             <span class="hud-label">Completed seams</span>
             <span class="hud-value" id="pattern-progress">0/2 stitched</span>
           </div>
+          <div class="hud-item hud-study-score">
+            <span class="hud-label">Study score</span>
+            <span class="hud-value" id="study-points" aria-live="polite">0</span>
+          </div>
           <div class="hud-item">
             <span class="hud-label">Bobbins remaining</span>
             <span class="hud-value" id="remaining-bobbins">2 / 2</span>
@@ -111,7 +115,12 @@
                 <div><dt>Spool left</dt><dd id="result-spool">—</dd></div>
                 <div><dt>Seams stitched</dt><dd id="result-seams">—</dd></div>
                 <div><dt>Bonus motes</dt><dd id="result-motes">—</dd></div>
+                <div><dt>Study score</dt><dd id="result-score">0</dd></div>
+                <div><dt>Star rating</dt><dd id="result-stars">☆☆☆</dd></div>
+                <div><dt>Best score</dt><dd id="result-best-score">0</dd></div>
+                <div><dt>Invalid moves</dt><dd id="result-invalid-moves">0</dd></div>
               </dl>
+              <p class="result-score-breakdown" id="result-score-breakdown"></p>
               <p class="result-note" id="next-level-note" hidden></p>
               <div class="result-actions">
                 <button class="button button-primary" id="next-level-button" type="button" hidden>Next Level</button>
@@ -206,11 +215,13 @@
                   <span class="menu-level-number">01 · TUTORIAL</span>
                   <strong>Tutorial room</strong>
                   <span>2 bobbins · 03:00 spool · Gentle hazard introduction</span>
+                  <span class="menu-level-progress" data-menu-level-status="1"></span>
                 </button>
-                <button class="menu-level-option" type="button" data-menu-level="2" aria-pressed="false">
+                <button class="menu-level-option" type="button" data-menu-level="2" aria-pressed="false" disabled>
                   <span class="menu-level-number">02 · CHALLENGE</span>
                   <strong>Split-lane challenge</strong>
                   <span>4 bobbins · 01:15 spool · 10-move limit</span>
+                  <span class="menu-level-progress" data-menu-level-status="2"></span>
                 </button>
               </div>
               <button class="menu-back-button" type="button" data-menu-back>Back to menu</button>
@@ -228,6 +239,8 @@
                 <li><strong>Follow the seam targets.</strong> Match a bobbin's target rail and position, then press Enter or Stitch seam to lock it into the pattern.</li>
                 <li><strong>Watch the spool.</strong> The countdown runs during an active study. Stitch every assigned seam before the spool reaches zero.</li>
                 <li><strong>Watch the solar penumbra.</strong> Read the rail warnings and sweep direction; a shadow strike drains time and briefly restricts movement.</li>
+                <li><strong>Build your observatory record.</strong> Earn 500 points per seam, 10 points per full second left, and a 300-point shadow-free bonus. Invalid moves cost 50 points. Every clear earns one star; scores of 65% and 85% of the possible points earn two and three.</li>
+                <li><strong>Unlock new studies.</strong> Complete a level to unlock the next. Best scores, stars, and unlocks are saved in this browser.</li>
               </ol>
               <button class="menu-back-button" type="button" data-menu-back>Back to menu</button>
             </section>
