@@ -25,6 +25,9 @@ const messageElement = document.querySelector("#message");
 const startButton = document.querySelector("#start-button");
 const resetButton = document.querySelector("#reset-button");
 const stitchButton = document.querySelector("#stitch-button");
+const audioMuteButton = document.querySelector("#audio-mute-button");
+const audioVolumeSlider = document.querySelector("#audio-volume");
+const audioVolumeValue = document.querySelector("#audio-volume-value");
 const resultOverlayElement = document.querySelector("#result-overlay");
 const resultKickerElement = document.querySelector("#result-kicker");
 const resultTitleElement = document.querySelector("#result-title");
@@ -118,6 +121,8 @@ const directions = {
 };
 const heldDirections = new Set();
 let gameAudioContext = null;
+let masterAudioGain = null;
+const audioSettings = { muted: false, volume: 0.65 };
 
 const state = {
   width: 0,
@@ -131,6 +136,7 @@ const state = {
   resumeGameState: null,
   score: 0,
   remainingTime: LEVELS[0].duration,
+  spoolWarnings: new Set(),
   movesUsed: 0,
   player: { x: 0, y: 0 },
   motes: [],
@@ -255,15 +261,46 @@ function updateParticles(deltaTime) {
   });
 }
 
+function syncAudioControls() {
+  audioMuteButton.textContent = audioSettings.muted ? "Sound muted" : "Sound on";
+  audioMuteButton.setAttribute("aria-label", audioSettings.muted ? "Unmute sound effects" : "Mute sound effects");
+  audioMuteButton.setAttribute("aria-pressed", String(audioSettings.muted));
+  audioVolumeSlider.value = String(audioSettings.volume);
+  audioVolumeValue.textContent = `${Math.round(audioSettings.volume * 100)}%`;
+  if (masterAudioGain && gameAudioContext) {
+    masterAudioGain.gain.setTargetAtTime(
+      audioSettings.muted ? 0 : audioSettings.volume,
+      gameAudioContext.currentTime,
+      0.02
+    );
+  }
+}
+
+function disableAudioControls() {
+  audioMuteButton.disabled = true;
+  audioVolumeSlider.disabled = true;
+  audioMuteButton.textContent = "Audio unavailable";
+  audioMuteButton.setAttribute("aria-label", "Audio unavailable");
+  audioMuteButton.title = "This browser does not support Web Audio.";
+}
+
 function enableGameAudio() {
   const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContextConstructor) return;
+  if (typeof AudioContextConstructor !== "function") {
+    disableAudioControls();
+    return false;
+  }
   if (!gameAudioContext) {
     try {
       gameAudioContext = new AudioContextConstructor();
+      masterAudioGain = gameAudioContext.createGain();
+      masterAudioGain.gain.value = audioSettings.muted ? 0 : audioSettings.volume;
+      masterAudioGain.connect(gameAudioContext.destination);
+      syncAudioControls();
     } catch (error) {
       console.error("Could not initialize observatory audio.", error);
-      return;
+      disableAudioControls();
+      return false;
     }
   }
   if (gameAudioContext.state === "suspended") {
@@ -271,24 +308,132 @@ function enableGameAudio() {
       console.error("Could not activate observatory audio.", error);
     });
   }
+  return true;
 }
 
-function playPenumbraSound() {
-  if (!gameAudioContext || gameAudioContext.state !== "running") return;
+function playTone(frequency, duration, options = {}) {
+  if (!gameAudioContext
+    || !masterAudioGain
+    || gameAudioContext.state === "closed"
+    || audioSettings.muted
+    || audioSettings.volume === 0) return;
 
-  const now = gameAudioContext.currentTime;
+  const {
+    waveform = "sine",
+    volume = 0.12,
+    delay = 0,
+    endFrequency = frequency
+  } = options;
+  const now = gameAudioContext.currentTime + delay;
   const oscillator = gameAudioContext.createOscillator();
-  const gain = gameAudioContext.createGain();
-  oscillator.type = "triangle";
-  oscillator.frequency.setValueAtTime(420, now);
-  oscillator.frequency.exponentialRampToValueAtTime(180, now + 0.24);
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(0.12, now + 0.025);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.31);
-  oscillator.connect(gain);
-  gain.connect(gameAudioContext.destination);
+  const envelope = gameAudioContext.createGain();
+  oscillator.type = waveform;
+  oscillator.frequency.setValueAtTime(frequency, now);
+  if (endFrequency !== frequency) {
+    oscillator.frequency.exponentialRampToValueAtTime(endFrequency, now + duration);
+  }
+  envelope.gain.setValueAtTime(0.0001, now);
+  envelope.gain.exponentialRampToValueAtTime(volume, now + Math.min(0.012, duration * 0.25));
+  envelope.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  oscillator.connect(envelope);
+  envelope.connect(masterAudioGain);
   oscillator.start(now);
-  oscillator.stop(now + 0.32);
+  oscillator.stop(now + duration + 0.02);
+}
+
+function playBobbinMoveSound(bobbin) {
+  const baseFrequency = bobbin.charge > 0 ? 390 : 330;
+  playTone(baseFrequency, 0.16, {
+    waveform: "triangle",
+    volume: 0.12,
+    endFrequency: baseFrequency * 1.28
+  });
+  playTone(baseFrequency * 1.65, 0.1, {
+    waveform: "sine",
+    volume: 0.045,
+    delay: 0.035,
+    endFrequency: baseFrequency * 1.45
+  });
+}
+
+function playChargeFeedbackSound(charge, blocked = false) {
+  if (blocked) {
+    playTone(charge > 0 ? 230 : 190, 0.18, {
+      waveform: "sawtooth",
+      volume: 0.08,
+      endFrequency: 105
+    });
+    playTone(charge > 0 ? 278 : 246, 0.12, {
+      waveform: "square",
+      volume: 0.035,
+      delay: 0.035,
+      endFrequency: 180
+    });
+    return;
+  }
+  const frequency = charge > 0 ? 620 : 470;
+  playTone(frequency, 0.09, {
+    waveform: "sine",
+    volume: 0.055,
+    endFrequency: frequency * 1.18
+  });
+}
+
+function playStitchingSound() {
+  playTone(680, 0.16, { waveform: "triangle", volume: 0.1, endFrequency: 430 });
+  playTone(880, 0.22, { waveform: "sine", volume: 0.065, delay: 0.13, endFrequency: 1040 });
+}
+
+function playSeamLockSound() {
+  [660, 880, 1100].forEach((frequency, index) => {
+    playTone(frequency, 0.28, {
+      waveform: "sine",
+      volume: 0.075,
+      delay: index * 0.075
+    });
+  });
+}
+
+function playSpoolWarning(secondsRemaining) {
+  const frequency = secondsRemaining <= 5 ? 740 : secondsRemaining <= 10 ? 590 : 430;
+  playTone(frequency, 0.18, { waveform: "triangle", volume: 0.095, endFrequency: frequency * 0.92 });
+  playTone(frequency, 0.16, { waveform: "sine", volume: 0.06, delay: 0.23 });
+}
+
+function playPenumbraSound(kind = "impact") {
+  if (kind === "warning") {
+    playTone(500, 0.2, { waveform: "triangle", volume: 0.08, endFrequency: 370 });
+    playTone(370, 0.22, { waveform: "sawtooth", volume: 0.045, delay: 0.17, endFrequency: 300 });
+    return;
+  }
+  if (kind === "crossing") {
+    playTone(320, 0.25, { waveform: "triangle", volume: 0.07, endFrequency: 220 });
+    return;
+  }
+  playTone(420, 0.31, { waveform: "triangle", volume: 0.12, endFrequency: 180 });
+  playTone(210, 0.18, { waveform: "sawtooth", volume: 0.045, delay: 0.05, endFrequency: 120 });
+}
+
+function playVictorySound(finalVictory) {
+  const notes = finalVictory ? [523, 659, 784, 1047] : [523, 659, 784];
+  notes.forEach((frequency, index) => {
+    playTone(frequency, 0.42, {
+      waveform: index === 0 ? "triangle" : "sine",
+      volume: 0.085,
+      delay: index * 0.13
+    });
+  });
+}
+
+function playFailureSound() {
+  [330, 247, 165].forEach((frequency, index) => {
+    playTone(frequency, 0.36, {
+      waveform: "triangle",
+      volume: 0.09,
+      delay: index * 0.2,
+      endFrequency: frequency * 0.88
+    });
+  });
 }
 
 function getCurrentLevel() {
@@ -504,6 +649,11 @@ function updatePenumbraNotice() {
   const eventKey = hazards.map((hazard) => `${hazard.eventKey}-${hazard.phase}`).join("|");
   if (state.penumbraEventKey !== eventKey) {
     state.penumbraEventKey = eventKey;
+    if (hazards.some((hazard) => hazard.phase === "warning")) {
+      playPenumbraSound("warning");
+    } else if (hazards.some((hazard) => hazard.phase === "active")) {
+      playPenumbraSound("crossing");
+    }
     const descriptions = hazards.map((hazard) => {
       const direction = hazard.direction > 0
         ? "left-to-right / right-to-left"
@@ -632,7 +782,10 @@ function requestBobbinMove(bobbin, target) {
   }
   const rejection = validateBobbinTarget(bobbin, target);
   if (rejection) {
-    if (bobbin && state.bobbins.includes(bobbin)) showRailFeedback(bobbin, target, rejection);
+    if (bobbin && state.bobbins.includes(bobbin)) {
+      if (rejection === "charge-conflict") playChargeFeedbackSound(bobbin.charge, true);
+      showRailFeedback(bobbin, target, rejection);
+    }
     return false;
   }
 
@@ -651,6 +804,8 @@ function requestBobbinMove(bobbin, target) {
     Math.abs(target.rail - bobbin.currentPosition.rail) * 0.9
   );
   bobbin.movementState = "moving";
+  playBobbinMoveSound(bobbin);
+  playChargeFeedbackSound(bobbin.charge);
   state.movesUsed += 1;
   updateMoveBudgetDisplay();
   const complete = updatePatternProgress();
@@ -693,7 +848,7 @@ function registerPenumbraContact(bobbin, hazard) {
   setMessage(
     `Penumbra contact: Bobbin ${bobbin.id.slice(-3)} hit Rail 0${hazard.rail}.${recovery} Movement locked for ${PENUMBRA_STUN_DURATION.toFixed(1)} seconds.`
   );
-  playPenumbraSound();
+  playPenumbraSound("impact");
 }
 
 function updateBobbins(deltaTime) {
@@ -719,6 +874,7 @@ function updateBobbins(deltaTime) {
         bobbin.stitched = true;
         bobbin.movementState = "locked";
         bobbin.confirmationTime = 1.5;
+        playSeamLockSound();
         spawnParticleBurst(
           getRailX(bobbin.currentPosition),
           getRailY(bobbin.currentPosition.rail),
@@ -819,6 +975,7 @@ function startGame() {
   state.score = 0;
   state.elapsed = 0;
   state.victoryElapsed = 0;
+  state.spoolWarnings = new Set();
   state.movesUsed = 0;
   state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
@@ -865,6 +1022,7 @@ function resetGame() {
   state.score = 0;
   state.elapsed = 0;
   state.victoryElapsed = 0;
+  state.spoolWarnings = new Set();
   state.movesUsed = 0;
   state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
@@ -894,6 +1052,7 @@ function resetGame() {
 function endLevel() {
   if (!isGameplayActive()) return;
   transitionGameState(GAME_STATES.GAME_OVER);
+  playFailureSound();
   state.remainingTime = 0;
   updateTimerDisplay();
   updatePenumbraNotice();
@@ -962,6 +1121,7 @@ function completeLevel() {
     : GAME_STATES.FINAL_VICTORY;
   transitionGameState(nextState);
   state.victoryElapsed = 0;
+  playVictorySound(nextState === GAME_STATES.FINAL_VICTORY);
   spawnParticleBurst(
     state.width / 2,
     state.height * 0.52,
@@ -1275,6 +1435,7 @@ function stitchSelectedBobbin() {
   bobbin.movementState = "stitching";
   bobbin.stitchAnimationTime = bobbin.stitchAnimationDuration;
   bobbin.confirmationTime = 0;
+  playStitchingSound();
   setMessage(`Stitching bobbin ${bobbin.id.slice(-3)} into the seam...`);
   updateSelectedBobbinHud();
   draw();
@@ -1347,6 +1508,14 @@ function update(deltaTime) {
   }
   state.elapsed += deltaTime;
   state.remainingTime = Math.max(0, state.remainingTime - deltaTime);
+  [30, 10, 5].forEach((threshold) => {
+    if (state.remainingTime > 0
+      && state.remainingTime <= threshold
+      && !state.spoolWarnings.has(threshold)) {
+      state.spoolWarnings.add(threshold);
+      playSpoolWarning(threshold);
+    }
+  });
   updateTimerDisplay();
   if (state.remainingTime <= 0) {
     endLevel();
@@ -2209,6 +2378,7 @@ function frame(timestamp) {
 }
 
 function handleKeyDown(event) {
+  if (event.target === audioMuteButton || event.target === audioVolumeSlider) return;
   if (directions[event.code]) {
     event.preventDefault();
     if (!isGameplayActive()) return;
@@ -2269,6 +2439,23 @@ function bindDirectionButtons() {
   });
 }
 
+function bindAudioControls() {
+  audioMuteButton.addEventListener("click", () => {
+    if (!enableGameAudio()) return;
+    audioSettings.muted = !audioSettings.muted;
+    syncAudioControls();
+  });
+  audioVolumeSlider.addEventListener("input", () => {
+    audioSettings.volume = clamp(Number(audioVolumeSlider.value), 0, 1);
+    syncAudioControls();
+  });
+  if (typeof (window.AudioContext || window.webkitAudioContext) !== "function") {
+    disableAudioControls();
+  } else {
+    syncAudioControls();
+  }
+}
+
 startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
 stitchButton.addEventListener("click", stitchSelectedBobbin);
@@ -2290,6 +2477,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("resize", resizeCanvas);
 bindDirectionButtons();
+bindAudioControls();
 state.bobbins = createBobbins();
 updateLevelHud();
 updatePatternProgress();

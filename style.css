@@ -122,6 +122,10 @@ h1 span { color: var(--lilac); }
 .canvas-caption b { color: var(--mint); font-weight: 400; }
 .game-footer { padding: 14px 22px 18px; }
 .message { min-height: 20px; margin: 0 0 14px; color: #c8c4d5; font-size: 13px; }
+.audio-controls { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 0 12px; color: var(--muted); font-size: 10px; }
+.audio-controls .button { min-height: 30px; padding: 0 10px; font-size: 10px; }
+.audio-controls input { width: 96px; accent-color: var(--lilac); }
+.audio-controls output { min-width: 32px; color: #d7d4e1; font-family: "Cascadia Mono", Consolas, monospace; font-size: 9px; text-align: right; }
 .action-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .game-actions { display: flex; gap: 9px; margin-left: auto; }
 
@@ -167,6 +171,8 @@ kbd { display: inline-block; min-width: 18px; margin-left: 4px; padding: 3px 4px
   .penumbra-notice { top: 16px; max-width: calc(100% - 24px); padding: 6px 9px; font-size: 8px; letter-spacing: 0.06em; }
   .game-footer { padding: 13px 14px 15px; }
   .message { font-size: 12px; }
+  .audio-controls { justify-content: flex-start; margin-bottom: 10px; }
+  .audio-controls input { width: 88px; }
   .action-row { align-items: flex-end; flex-wrap: wrap; }
   .move-controls { grid-template-columns: repeat(2, 34px); }
   .game-actions { flex: 1 1 200px; justify-content: flex-end; gap: 6px; }

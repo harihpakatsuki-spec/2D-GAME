@@ -106,6 +106,12 @@
 
         <div class="game-footer">
           <p class="message" id="message" role="status" aria-live="polite">Level 01 tutorial: select either bobbin to inspect its charge and seam target.</p>
+          <div class="audio-controls" role="group" aria-label="Sound effects controls">
+            <button class="button button-quiet" id="audio-mute-button" type="button" aria-label="Mute sound effects" aria-pressed="false">Sound on</button>
+            <label for="audio-volume">Volume</label>
+            <input id="audio-volume" type="range" min="0" max="1" step="0.01" value="0.65" aria-label="Sound effects volume">
+            <output id="audio-volume-value" for="audio-volume">65%</output>
+          </div>
           <div class="action-row">
             <div class="move-controls" aria-label="Move the selected bobbin">
               <button class="direction-button" type="button" data-direction="up" aria-label="Move up">↑</button>
