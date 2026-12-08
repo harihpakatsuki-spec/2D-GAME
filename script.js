@@ -14,7 +14,11 @@ const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
 const BOBBIN_RAILS = [1, 2];
 const BOBBIN_TRACK_POSITIONS = [0.16, 0.28, 0.4, 0.5, 0.6, 0.72, 0.84];
-const BOBBIN_START_POSITIONS = [0.28, 0.5, 0.72];
+const BOBBIN_LAYOUT = [
+  { rail: 1, x: 0.28, charge: 1, locked: false },
+  { rail: 1, x: 0.72, charge: -1, locked: false },
+  { rail: 2, x: 0.5, charge: -1, locked: true }
+];
 const BOBBIN_CHARGE_COLORS = {
   positive: ["#f3c76d", "#e7ae54", "#ffe29a"],
   negative: ["#84ccff", "#b39bff", "#78e1d4"]
@@ -40,7 +44,8 @@ const state = {
   motes: [],
   stars: [],
   bobbins: [],
-  nextBobbinId: 1
+  nextBobbinId: 1,
+  railFeedback: null
 };
 
 function resizeCanvas() {
@@ -83,29 +88,24 @@ function createMotes(count) {
 }
 
 function createBobbins() {
-  const bobbins = [];
-  BOBBIN_RAILS.forEach((rail, railIndex) => {
-    BOBBIN_START_POSITIONS.forEach((position, index) => {
-      const charge = (railIndex + index) % 2 === 0 ? 1 : -1;
-      const locked = index === 1;
-      const bobbin = {
-        id: `bobbin-${String(state.nextBobbinId).padStart(3, "0")}`,
-        charge,
-        currentPosition: { rail, x: position },
-        targetPosition: { rail, x: position },
-        movementState: locked ? "locked" : "idle",
-        locked,
-        color: BOBBIN_CHARGE_COLORS[charge > 0 ? "positive" : "negative"][(railIndex + index) % 3],
-        movementStartPosition: { rail, x: position },
-        movementProgress: 0,
-        movementDuration: 0,
-        waitTime: 0.5 + Math.random() * 1.5
-      };
-      state.nextBobbinId += 1;
-      bobbins.push(bobbin);
-    });
+  return BOBBIN_LAYOUT.map((layout, index) => {
+    const chargeType = layout.charge > 0 ? "positive" : "negative";
+    const bobbin = {
+      id: `bobbin-${String(state.nextBobbinId).padStart(3, "0")}`,
+      charge: layout.charge,
+      currentPosition: { rail: layout.rail, x: layout.x },
+      targetPosition: { rail: layout.rail, x: layout.x },
+      movementState: layout.locked ? "locked" : "idle",
+      locked: layout.locked,
+      color: BOBBIN_CHARGE_COLORS[chargeType][index % 3],
+      movementStartPosition: { rail: layout.rail, x: layout.x },
+      movementProgress: 0,
+      movementDuration: 0,
+      waitTime: 0.5 + Math.random() * 1.5
+    };
+    state.nextBobbinId += 1;
+    return bobbin;
   });
-  return bobbins;
 }
 
 function getRailY(rail) {
@@ -132,32 +132,82 @@ function isValidBobbinPosition(position) {
     && position.rail <= BOBBIN_RAILS[BOBBIN_RAILS.length - 1];
 }
 
-function isValidBobbinTarget(bobbin, target) {
-  if (!bobbin
-    || !target
-    || bobbin.locked
-    || !BOBBIN_RAILS.includes(target.rail)
-    || !BOBBIN_TRACK_POSITIONS.includes(target.x)
-    || !isValidBobbinPosition(bobbin.currentPosition)) {
-    return false;
+function getBobbinClaimedRails(bobbin) {
+  if (bobbin.movementState === "moving") {
+    return [bobbin.movementStartPosition.rail, bobbin.targetPosition.rail];
   }
+  return [Math.round(bobbin.currentPosition.rail)];
+}
+
+function getBobbinClaimedPositions(bobbin) {
+  if (bobbin.movementState === "moving") {
+    return [bobbin.movementStartPosition, bobbin.targetPosition];
+  }
+  return [bobbin.currentPosition];
+}
+
+function validateBobbinTarget(bobbin, target) {
+  if (!bobbin || !state.bobbins.includes(bobbin)) return "unknown-bobbin";
+  if (bobbin.locked || bobbin.movementState === "locked") return "locked";
+  if (bobbin.movementState === "moving") return "already-moving";
+  if (!target || !Number.isFinite(target.rail) || !BOBBIN_RAILS.includes(target.rail)) return "invalid-rail";
+  if (!Number.isFinite(target.x) || !BOBBIN_TRACK_POSITIONS.includes(target.x)) return "invalid-position";
+  if (!isValidBobbinPosition(bobbin.currentPosition)) return "invalid-current-position";
   if (Math.abs(target.x - bobbin.currentPosition.x) < 0.0001
     && Math.abs(target.rail - bobbin.currentPosition.rail) < 0.0001) {
-    return false;
+    return "same-position";
   }
 
-  return state.bobbins.every((other) => {
-    if (other === bobbin) return true;
-    const reservedPosition = other.movementState === "moving"
-      ? other.targetPosition
-      : other.currentPosition;
-    return reservedPosition.rail !== target.rail
-      || Math.abs(reservedPosition.x - target.x) >= 0.0001;
-  });
+  const chargeConflict = state.bobbins.find((other) => other !== bobbin
+    && other.charge === bobbin.charge
+    && getBobbinClaimedRails(other).includes(target.rail));
+  if (chargeConflict) return "charge-conflict";
+
+  const positionConflict = state.bobbins.find((other) => other !== bobbin
+    && getBobbinClaimedPositions(other).some((position) => position.rail === target.rail
+      && Math.abs(position.x - target.x) < 0.0001));
+  if (positionConflict) return "position-occupied";
+
+  return null;
+}
+
+function showRailFeedback(bobbin, target, reason) {
+  const rail = target && BOBBIN_RAILS.includes(target.rail)
+    ? target.rail
+    : Math.round(bobbin.currentPosition.rail);
+  const targetX = target && Number.isFinite(target.x)
+    ? clamp(target.x, BOBBIN_TRACK_POSITIONS[0], BOBBIN_TRACK_POSITIONS[BOBBIN_TRACK_POSITIONS.length - 1])
+    : bobbin.currentPosition.x;
+  const conflictingBobbin = reason === "charge-conflict"
+    ? state.bobbins.find((other) => other !== bobbin
+      && other.charge === bobbin.charge
+      && getBobbinClaimedRails(other).includes(rail))
+    : null;
+  const charge = bobbin.charge > 0 ? "+" : "−";
+  let message = "Movement rejected: choose an available rail and marked position.";
+
+  if (reason === "charge-conflict") {
+    const otherCharge = conflictingBobbin && conflictingBobbin.charge > 0 ? "+" : "−";
+    const occupiedBy = conflictingBobbin ? ` Bobbin ${conflictingBobbin.id.slice(-3)} (${otherCharge}) is already there.` : "";
+    message = `Charge conflict: ${charge} bobbin cannot enter Rail 0${rail}.${occupiedBy}`;
+  } else if (reason === "locked") {
+    message = `Movement blocked: Bobbin ${bobbin.id.slice(-3)} is locked.`;
+  } else if (reason === "position-occupied") {
+    message = `Movement blocked: that position on Rail 0${rail} is occupied.`;
+  } else if (reason === "already-moving") {
+    message = `Movement blocked: Bobbin ${bobbin.id.slice(-3)} is already moving.`;
+  }
+
+  state.railFeedback = { rail, x: targetX, reason, timeRemaining: 3 };
+  setMessage(message);
 }
 
 function requestBobbinMove(bobbin, target) {
-  if (!state.bobbins.includes(bobbin) || !isValidBobbinTarget(bobbin, target)) return false;
+  const rejection = validateBobbinTarget(bobbin, target);
+  if (rejection) {
+    if (bobbin && state.bobbins.includes(bobbin)) showRailFeedback(bobbin, target, rejection);
+    return false;
+  }
 
   bobbin.movementStartPosition = { ...bobbin.currentPosition };
   bobbin.targetPosition = { rail: target.rail, x: target.x };
@@ -174,13 +224,13 @@ function requestBobbinMove(bobbin, target) {
 function chooseBobbinTarget(bobbin) {
   const currentRail = Math.round(bobbin.currentPosition.rail);
   const targets = BOBBIN_RAILS.flatMap((rail) => BOBBIN_TRACK_POSITIONS.map((x) => ({ rail, x })));
+  const validStops = targets.filter((target) => Math.abs(target.x - bobbin.currentPosition.x) >= 0.0001
+    || target.rail !== currentRail);
   const verticalMoves = targets.filter((target) => target.rail !== currentRail);
-  const horizontalMoves = targets.filter((target) => target.rail === currentRail);
+  const horizontalMoves = validStops.filter((target) => target.rail === currentRail);
   const preferred = Math.random() < 0.45 ? verticalMoves : horizontalMoves;
   const alternatives = preferred === verticalMoves ? horizontalMoves : verticalMoves;
-  const validTargets = preferred.filter((target) => isValidBobbinTarget(bobbin, target));
-  const fallbackTargets = alternatives.filter((target) => isValidBobbinTarget(bobbin, target));
-  const candidates = validTargets.length ? validTargets : fallbackTargets;
+  const candidates = (preferred.length ? preferred : alternatives).filter((target) => validStops.includes(target));
 
   if (!candidates.length) {
     bobbin.waitTime = 0.5;
@@ -188,7 +238,7 @@ function chooseBobbinTarget(bobbin) {
   }
 
   const target = candidates[Math.floor(Math.random() * candidates.length)];
-  if (!requestBobbinMove(bobbin, target)) bobbin.waitTime = 0.5;
+  if (!requestBobbinMove(bobbin, target)) bobbin.waitTime = 1.5;
 }
 
 function updateBobbins(deltaTime) {
@@ -260,6 +310,7 @@ function startGame() {
   state.player.y = state.height / 2;
   state.motes = createMotes(TARGET_COUNT);
   state.bobbins = createBobbins();
+  state.railFeedback = null;
   placeMotes(state.motes);
   updateScore();
   setStatus("Exploring", true);
@@ -282,6 +333,7 @@ function resetGame() {
   state.elapsed = 0;
   state.motes = [];
   state.bobbins = createBobbins();
+  state.railFeedback = null;
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   keysDown.clear();
@@ -351,6 +403,10 @@ function collectMotes() {
 }
 
 function update(deltaTime) {
+  if (state.railFeedback) {
+    state.railFeedback.timeRemaining -= deltaTime;
+    if (state.railFeedback.timeRemaining <= 0) state.railFeedback = null;
+  }
   if (state.mode !== "playing") return;
   state.elapsed += deltaTime;
   updateBobbins(deltaTime);
@@ -613,6 +669,30 @@ function drawBobbins() {
   state.bobbins.forEach(drawBobbin);
 }
 
+function drawRailFeedback() {
+  const feedback = state.railFeedback;
+  if (!feedback) return;
+
+  const x = getRailX({ rail: feedback.rail, x: feedback.x });
+  const y = getRailY(feedback.rail);
+  const pulse = 1 + Math.sin(state.elapsed * 9) * 0.12;
+  context.save();
+  context.globalAlpha = Math.min(1, feedback.timeRemaining / 0.35);
+  context.strokeStyle = "#ff7583";
+  context.fillStyle = "#ff9aa1";
+  context.lineWidth = 2;
+  context.shadowColor = "#ff5268";
+  context.shadowBlur = 13;
+  context.beginPath();
+  context.arc(x, y, 15 * pulse, 0, Math.PI * 2);
+  context.stroke();
+  context.shadowBlur = 0;
+  context.font = "bold 8px Consolas, monospace";
+  context.textAlign = "center";
+  context.fillText(feedback.reason === "charge-conflict" ? "CHARGE CONFLICT" : "MOVE REJECTED", x, y - 22);
+  context.restore();
+}
+
 function drawEnvironment() {
   const { width, height } = state;
   const night = context.createLinearGradient(0, 0, 0, height);
@@ -735,6 +815,7 @@ function drawOverlay() {
 function draw() {
   if (!state.width || !state.height) return;
   drawEnvironment();
+  drawRailFeedback();
   drawOrbit();
   state.motes.forEach(drawMote);
   drawPlayer();
