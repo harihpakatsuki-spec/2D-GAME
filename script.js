@@ -46,6 +46,24 @@ const PENUMBRA_BAND_WIDTH = 0.14;
 const PENUMBRA_STUN_DURATION = 1.5;
 const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
+const GAME_STATES = Object.freeze({
+  MENU: "menu",
+  TUTORIAL: "tutorial",
+  PLAYING: "playing",
+  PAUSED: "paused",
+  LEVEL_COMPLETED: "level-completed",
+  GAME_OVER: "game-over",
+  FINAL_VICTORY: "final-victory"
+});
+const GAME_STATE_TRANSITIONS = {
+  [GAME_STATES.MENU]: [GAME_STATES.TUTORIAL, GAME_STATES.PLAYING],
+  [GAME_STATES.TUTORIAL]: [GAME_STATES.PAUSED, GAME_STATES.LEVEL_COMPLETED, GAME_STATES.GAME_OVER, GAME_STATES.MENU],
+  [GAME_STATES.PLAYING]: [GAME_STATES.PAUSED, GAME_STATES.LEVEL_COMPLETED, GAME_STATES.GAME_OVER, GAME_STATES.MENU],
+  [GAME_STATES.PAUSED]: [GAME_STATES.TUTORIAL, GAME_STATES.PLAYING, GAME_STATES.MENU],
+  [GAME_STATES.LEVEL_COMPLETED]: [GAME_STATES.MENU],
+  [GAME_STATES.GAME_OVER]: [GAME_STATES.MENU],
+  [GAME_STATES.FINAL_VICTORY]: [GAME_STATES.MENU]
+};
 const BOBBIN_RAILS = [1, 2];
 const BOBBIN_TRACK_POSITIONS = [0.16, 0.28, 0.4, 0.5, 0.6, 0.72, 0.84];
 const LEVELS = [
@@ -105,7 +123,8 @@ const state = {
   lastFrame: 0,
   level: 1,
   elapsed: 0,
-  mode: "ready",
+  gameState: GAME_STATES.MENU,
+  resumeGameState: null,
   score: 0,
   remainingTime: LEVELS[0].duration,
   movesUsed: 0,
@@ -121,6 +140,44 @@ const state = {
   victoryElapsed: 0,
   penumbraEventKey: ""
 };
+
+function isGameplayActive() {
+  return state.gameState === GAME_STATES.TUTORIAL
+    || state.gameState === GAME_STATES.PLAYING;
+}
+
+function clearGameplayInput() {
+  keysDown.clear();
+  heldDirections.clear();
+  document.querySelectorAll(".direction-button.is-pressed").forEach((button) => {
+    button.classList.remove("is-pressed");
+  });
+}
+
+function syncStateControls() {
+  const active = isGameplayActive();
+  document.querySelectorAll(".direction-button").forEach((button) => {
+    button.disabled = !active;
+  });
+  updateSelectedBobbinHud();
+}
+
+function transitionGameState(nextState) {
+  if (!Object.values(GAME_STATES).includes(nextState)) {
+    throw new Error(`Unknown game state: ${nextState}`);
+  }
+  if (state.gameState === nextState) return;
+
+  const allowedTransitions = GAME_STATE_TRANSITIONS[state.gameState];
+  if (!allowedTransitions || !allowedTransitions.includes(nextState)) {
+    throw new Error(`Invalid game state transition: ${state.gameState} -> ${nextState}`);
+  }
+
+  state.gameState = nextState;
+  if (nextState !== GAME_STATES.PAUSED) state.resumeGameState = null;
+  clearGameplayInput();
+  syncStateControls();
+}
 
 function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
@@ -316,7 +373,7 @@ function createPenumbraHazard(rail, elapsed, schedule) {
 }
 
 function getPenumbraHazards() {
-  if (state.mode !== "playing" && state.mode !== "paused") return [];
+  if (!isGameplayActive() && state.gameState !== GAME_STATES.PAUSED) return [];
   const level = getCurrentLevel();
   let onset = level.hazardDelay;
   if (level.hazardAfterTutorial) {
@@ -532,6 +589,10 @@ function showRailFeedback(bobbin, target, reason) {
 }
 
 function requestBobbinMove(bobbin, target) {
+  if (!isGameplayActive()) {
+    setMessage("Resume the active study before moving bobbins.");
+    return false;
+  }
   const rejection = validateBobbinTarget(bobbin, target);
   if (rejection) {
     if (bobbin && state.bobbins.includes(bobbin)) showRailFeedback(bobbin, target, rejection);
@@ -592,8 +653,10 @@ function registerPenumbraContact(bobbin, hazard) {
 }
 
 function updateBobbins(deltaTime) {
+  if (!isGameplayActive()) return;
   const hazards = getPenumbraHazards();
   state.bobbins.forEach((bobbin) => {
+    if (!isGameplayActive()) return;
     bobbin.penumbraLockTime = Math.max(0, bobbin.penumbraLockTime - deltaTime);
     const contactHazard = !bobbin.locked && hazards.find((hazard) =>
       hazard.phase === "active"
@@ -671,23 +734,28 @@ function placeMotes(motes) {
 }
 
 function startGame() {
-  if (state.mode === "complete") return;
   enableGameAudio();
-  if (state.mode === "playing") {
+  if (isGameplayActive()) {
     pauseGame();
     return;
   }
-  if (state.mode === "paused") {
-    state.mode = "playing";
-    setStatus(state.level === 1 ? "Tutorial" : "Challenge", true);
+  if (state.gameState === GAME_STATES.PAUSED) {
+    const resumeState = state.resumeGameState;
+    if (!isGameplayState(resumeState)) return;
+    transitionGameState(resumeState);
+    setStatus(resumeState === GAME_STATES.TUTORIAL ? "Tutorial" : "Challenge", true);
     setMessage(`Level ${formatLevelNumber(state.level)} resumed. Select or move a bobbin to continue.`);
     updatePenumbraNotice();
     startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
     return;
   }
 
-  const isNewStudy = state.mode === "depleted";
-  state.mode = "playing";
+  const isNewStudy = state.gameState === GAME_STATES.GAME_OVER;
+  if (isNewStudy) transitionGameState(GAME_STATES.MENU);
+  if (state.gameState !== GAME_STATES.MENU) return;
+
+  const activeState = state.level === 1 ? GAME_STATES.TUTORIAL : GAME_STATES.PLAYING;
+  transitionGameState(activeState);
   hideResultScreen();
   startButton.disabled = false;
   state.score = 0;
@@ -712,7 +780,7 @@ function startGame() {
   updateSelectedBobbinHud();
   placeMotes(state.motes);
   updateScore();
-  setStatus(state.level === 1 ? "Tutorial" : "Challenge", true);
+  setStatus(activeState === GAME_STATES.TUTORIAL ? "Tutorial" : "Challenge", true);
   const selectedBobbin = state.bobbins.find((bobbin) => bobbin.id === state.selectedBobbinId);
   setMessage(selectedBobbin
     ? `Level ${formatLevelNumber(state.level)}: move Bobbin ${selectedBobbin.id.slice(-3)} to ${formatBobbinPosition(selectedBobbin.assignedTarget)} with the arrow keys or direction pad.`
@@ -724,15 +792,16 @@ function startGame() {
 }
 
 function pauseGame() {
-  if (state.mode !== "playing") return;
-  state.mode = "paused";
+  if (!isGameplayActive()) return;
+  state.resumeGameState = state.gameState;
+  transitionGameState(GAME_STATES.PAUSED);
   setStatus("Paused", false);
   setMessage("Study paused. The spool and bobbins are safe.");
   startButton.innerHTML = 'Resume study <span aria-hidden="true">↗</span>';
 }
 
 function resetGame() {
-  state.mode = "ready";
+  transitionGameState(GAME_STATES.MENU);
   hideResultScreen();
   startButton.disabled = false;
   state.score = 0;
@@ -753,10 +822,9 @@ function resetGame() {
   updateSelectedBobbinHud();
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
-  keysDown.clear();
-  heldDirections.clear();
+  clearGameplayInput();
   updateScore();
-  setStatus("Ready", false);
+  setStatus("Menu", false);
   setMessage(state.level === 1
     ? "Level 01 tutorial: select either bobbin to inspect its charge and seam target."
     : `Level 02 split-lane challenge: ${getCurrentLevel().moveLimit} moves to stitch four seams. Same-charge collisions still apply. ${getPenumbraHint()}`);
@@ -765,18 +833,17 @@ function resetGame() {
 }
 
 function endLevel() {
-  state.mode = "depleted";
+  if (!isGameplayActive()) return;
+  transitionGameState(GAME_STATES.GAME_OVER);
   state.remainingTime = 0;
   updateTimerDisplay();
   updatePenumbraNotice();
-  keysDown.clear();
-  heldDirections.clear();
   setStatus("Spool empty", false);
   setMessage("The spool is depleted. Restart the level to try again.");
   startButton.textContent = "Spool depleted";
   startButton.disabled = true;
   updateSelectedBobbinHud();
-  showResultScreen("failure");
+  showResultScreen();
 }
 
 function hideResultScreen() {
@@ -789,45 +856,60 @@ function hideResultScreen() {
   nextLevelButton.disabled = false;
   nextLevelButton.textContent = "Next Level";
   resultRestartButton.hidden = true;
+  resultRestartButton.textContent = "Restart Level";
   if (wasVisible) resizeCanvas();
 }
 
-function showResultScreen(result) {
-  const isVictory = result === "victory";
+function showResultScreen() {
+  const isLevelComplete = state.gameState === GAME_STATES.LEVEL_COMPLETED;
+  const isFinalVictory = state.gameState === GAME_STATES.FINAL_VICTORY;
+  const isVictory = isLevelComplete || isFinalVictory;
   const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
   const levelLabel = `Level ${formatLevelNumber(state.level)}`;
   resultOverlayElement.classList.toggle("is-victory", isVictory);
   resultOverlayElement.classList.toggle("is-failure", !isVictory);
-  resultKickerElement.textContent = isVictory ? `${levelLabel} · Observatory record` : `${levelLabel} · Study ended`;
-  resultTitleElement.textContent = isVictory ? `${levelLabel} complete` : "Spool depleted";
+  resultKickerElement.textContent = isFinalVictory
+    ? "Observatory record · Complete"
+    : isVictory
+      ? `${levelLabel} · Observatory record`
+      : `${levelLabel} · Study ended`;
+  resultTitleElement.textContent = isFinalVictory
+    ? "Final victory"
+    : isVictory
+      ? `${levelLabel} complete`
+      : "Spool depleted";
   resultMessageElement.textContent = isVictory
-    ? "Every assigned seam was stitched before the spool ran out."
+    ? isFinalVictory
+      ? "Every assigned seam across the observatory was stitched."
+      : "Every assigned seam was stitched before the spool ran out."
     : `The spool emptied before all ${getCurrentLevel().bobbins.length} assigned seams were stitched. Reset and try again.`;
   resultTimeElement.textContent = formatDuration(state.elapsed);
   resultSpoolElement.textContent = formatDuration(Math.ceil(state.remainingTime));
   resultSeamsElement.textContent = `${stitchedCount}/${state.bobbins.length}`;
   resultMotesElement.textContent = `${state.score}/${TARGET_COUNT}`;
-  nextLevelButton.hidden = !isVictory;
-  resultRestartButton.hidden = isVictory;
+  nextLevelButton.hidden = !isLevelComplete;
+  resultRestartButton.hidden = !isFinalVictory && isVictory;
+  resultRestartButton.textContent = isFinalVictory ? "Play Again" : "Restart Level";
   canvasWrapElement.classList.add("is-result");
   resizeCanvas();
   resultOverlayElement.hidden = false;
-  (isVictory ? nextLevelButton : resultRestartButton).focus();
+  (isLevelComplete ? nextLevelButton : resultRestartButton).focus();
 }
 
 function completeLevel() {
-  if (state.mode !== "playing" || !state.patternComplete) return;
-  state.mode = "complete";
+  if (!isGameplayActive() || !state.patternComplete) return;
+  const nextState = state.level < LEVELS.length
+    ? GAME_STATES.LEVEL_COMPLETED
+    : GAME_STATES.FINAL_VICTORY;
+  transitionGameState(nextState);
   state.victoryElapsed = 0;
   state.penumbraEventKey = "";
   updatePenumbraNotice();
-  keysDown.clear();
-  heldDirections.clear();
-  setStatus("Level complete", true);
+  setStatus(nextState === GAME_STATES.FINAL_VICTORY ? "Final victory" : "Level complete", true);
   setMessage(`Every seam is stitched. Level ${formatLevelNumber(state.level)} is complete.`);
-  startButton.textContent = "Level complete";
+  startButton.textContent = nextState === GAME_STATES.FINAL_VICTORY ? "Final victory" : "Level complete";
   startButton.disabled = true;
-  showResultScreen("victory");
+  showResultScreen();
 }
 
 function formatDuration(seconds) {
@@ -838,22 +920,33 @@ function formatDuration(seconds) {
 }
 
 function advanceToNextLevel() {
-  if (state.mode !== "complete") return;
-  if (state.level < LEVELS.length) {
-    state.level += 1;
+  if (state.gameState !== GAME_STATES.LEVEL_COMPLETED || state.level >= LEVELS.length) return;
+  state.level += 1;
+  resetGame();
+  startGame();
+  startButton.focus();
+}
+
+function restartLevel() {
+  if (state.gameState !== GAME_STATES.GAME_OVER) return;
+  resetGame();
+  startGame();
+  startButton.focus();
+}
+
+function handleResultRestart() {
+  if (state.gameState === GAME_STATES.FINAL_VICTORY) {
+    state.level = 1;
     resetGame();
     startGame();
     startButton.focus();
     return;
   }
-  nextLevelNoteElement.textContent = "More levels are coming soon.";
-  nextLevelNoteElement.hidden = false;
+  restartLevel();
 }
 
-function restartLevel() {
-  resetGame();
-  startGame();
-  startButton.focus();
+function isGameplayState(gameState) {
+  return gameState === GAME_STATES.TUTORIAL || gameState === GAME_STATES.PLAYING;
 }
 
 function updateTimerDisplay() {
@@ -889,7 +982,7 @@ function updatePatternProgress() {
   const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
   patternProgressElement.textContent = `${stitchedCount}/${state.bobbins.length} stitched`;
   state.patternComplete = state.bobbins.length > 0 && stitchedCount === state.bobbins.length;
-  if (state.patternComplete && state.mode === "playing" && state.tutorialCompletedAt === null) {
+  if (state.patternComplete && state.gameState === GAME_STATES.TUTORIAL && state.tutorialCompletedAt === null) {
     state.tutorialCompletedAt = state.elapsed;
   }
   return state.patternComplete;
@@ -945,8 +1038,7 @@ function updateSelectedBobbinHud() {
   selectedChargeElement.classList.toggle("charge-negative", bobbin.charge < 0);
   selectedCurrentElement.textContent = formatBobbinPosition(bobbin.currentPosition);
   selectedTargetElement.textContent = formatBobbinPosition(bobbin.assignedTarget);
-  stitchButton.disabled = state.mode === "depleted"
-    || state.mode === "complete"
+  stitchButton.disabled = !isGameplayActive()
     || bobbin.locked
     || bobbin.movementState === "moving"
     || bobbin.movementState === "stitching"
@@ -961,6 +1053,7 @@ function updateSelectedBobbinHud() {
 }
 
 function selectBobbinAtPointer(event) {
+  if (!isGameplayActive()) return;
   const bounds = canvas.getBoundingClientRect();
   const pointer = {
     x: ((event.clientX - bounds.left) / bounds.width) * state.width,
@@ -1007,21 +1100,15 @@ function clearBobbinSelection() {
 }
 
 function moveSelectedBobbin(direction) {
+  if (!isGameplayActive()) {
+    setMessage(state.gameState === GAME_STATES.PAUSED
+      ? "Resume the study before moving bobbins."
+      : "Begin or restart the study before moving bobbins.");
+    return false;
+  }
   const bobbin = state.bobbins.find((item) => item.id === state.selectedBobbinId);
   if (!bobbin) {
     setMessage("Select a bobbin before using the rail controls.");
-    return false;
-  }
-  if (state.mode === "paused") {
-    setMessage("Resume the study before moving bobbins.");
-    return false;
-  }
-  if (state.mode === "complete") {
-    setMessage("Begin a new study before moving bobbins.");
-    return false;
-  }
-  if (state.mode === "depleted") {
-    setMessage("The spool is empty. Restart the level before moving bobbins.");
     return false;
   }
   if (bobbin.penumbraLockTime > 0) {
@@ -1068,7 +1155,6 @@ function moveSelectedBobbin(direction) {
     };
   }
 
-  if (state.mode === "ready") startGame();
   if (!requestBobbinMove(bobbin, target)) return false;
   setMessage(`Moving Bobbin ${bobbin.id.slice(-3)} toward ${formatBobbinPosition(bobbin.assignedTarget)}. Use Enter or Stitch seam when aligned.`);
   updateSelectedBobbinHud();
@@ -1076,13 +1162,15 @@ function moveSelectedBobbin(direction) {
 }
 
 function stitchSelectedBobbin() {
+  if (!isGameplayActive()) {
+    setMessage(state.gameState === GAME_STATES.PAUSED
+      ? "Resume the study before stitching a seam."
+      : "Begin or restart the study before stitching a seam.");
+    return false;
+  }
   const bobbin = state.bobbins.find((item) => item.id === state.selectedBobbinId);
   if (!bobbin) {
     setMessage("Select a bobbin before stitching a seam.");
-    return false;
-  }
-  if (state.mode === "depleted" || state.mode === "complete") {
-    setMessage("The level has ended. Restart it before stitching another seam.");
     return false;
   }
   if (bobbin.movementState === "stitching") {
@@ -1141,6 +1229,7 @@ function clamp(value, min, max) {
 }
 
 function movePlayer(deltaTime) {
+  if (!isGameplayActive()) return;
   let x = 0;
   let y = 0;
   if (keysDown.has("ArrowLeft") || keysDown.has("KeyA") || heldDirections.has("left")) x -= 1;
@@ -1157,6 +1246,7 @@ function movePlayer(deltaTime) {
 }
 
 function collectMotes() {
+  if (!isGameplayActive()) return;
   state.motes = state.motes.filter((mote) => {
     const distance = Math.hypot(state.player.x - mote.x, state.player.y - mote.y);
     if (distance > PLAYER_RADIUS + 9) return true;
@@ -1169,15 +1259,16 @@ function collectMotes() {
 }
 
 function update(deltaTime) {
+  if (state.gameState === GAME_STATES.LEVEL_COMPLETED
+    || state.gameState === GAME_STATES.FINAL_VICTORY) {
+    state.victoryElapsed += deltaTime;
+    return;
+  }
+  if (!isGameplayActive()) return;
   if (state.railFeedback) {
     state.railFeedback.timeRemaining -= deltaTime;
     if (state.railFeedback.timeRemaining <= 0) state.railFeedback = null;
   }
-  if (state.mode === "complete") {
-    state.victoryElapsed += deltaTime;
-    return;
-  }
-  if (state.mode !== "playing") return;
   state.elapsed += deltaTime;
   state.remainingTime = Math.max(0, state.remainingTime - deltaTime);
   updateTimerDisplay();
@@ -1187,7 +1278,7 @@ function update(deltaTime) {
   }
   updatePenumbraNotice();
   updateBobbins(deltaTime);
-  if (state.mode !== "playing") return;
+  if (!isGameplayActive()) return;
   movePlayer(deltaTime);
   collectMotes();
 }
@@ -1819,7 +1910,7 @@ function drawMote(mote) {
 
 function drawPlayer() {
   const { x, y } = state.player;
-  const bob = state.mode === "playing" ? Math.sin(state.elapsed * 5) * 1.5 : 0;
+  const bob = isGameplayActive() ? Math.sin(state.elapsed * 5) * 1.5 : 0;
   context.save();
   context.translate(x, y + bob);
 
@@ -1854,7 +1945,8 @@ function drawPlayer() {
 }
 
 function drawVictoryAnimation() {
-  if (state.mode !== "complete") return;
+  if (state.gameState !== GAME_STATES.LEVEL_COMPLETED
+    && state.gameState !== GAME_STATES.FINAL_VICTORY) return;
   const centerX = state.width / 2;
   const centerY = state.height * 0.52;
   const maxRadius = Math.min(state.width, state.height) * 0.56;
@@ -1889,10 +1981,13 @@ function drawVictoryAnimation() {
 }
 
 function drawOverlay() {
-  if (state.mode === "playing" || state.mode === "complete" || state.mode === "depleted") return;
+  if (isGameplayActive()
+    || state.gameState === GAME_STATES.LEVEL_COMPLETED
+    || state.gameState === GAME_STATES.GAME_OVER
+    || state.gameState === GAME_STATES.FINAL_VICTORY) return;
   context.save();
   context.textAlign = "center";
-  if (state.mode === "ready") {
+  if (state.gameState === GAME_STATES.MENU) {
     context.fillStyle = "rgba(16, 18, 31, 0.18)";
     context.fillRect(0, 0, state.width, state.height);
     context.fillStyle = "#e9e3ff";
@@ -1905,7 +2000,7 @@ function drawOverlay() {
       ? "Select a bobbin, follow its target, then stitch the seam"
       : `Four bobbins · split lanes · ${getCurrentLevel().moveLimit} moves`;
     context.fillText(instruction, state.width / 2, state.height * 0.2 + 19);
-  } else if (state.mode === "paused") {
+  } else if (state.gameState === GAME_STATES.PAUSED) {
     context.fillStyle = "rgba(16, 18, 31, 0.38)";
     context.fillRect(0, 0, state.width, state.height);
     context.fillStyle = "#e9e3ff";
@@ -1938,6 +2033,7 @@ function frame(timestamp) {
 function handleKeyDown(event) {
   if (directions[event.code]) {
     event.preventDefault();
+    if (!isGameplayActive()) return;
     if (state.selectedBobbinId && event.code.startsWith("Arrow")) {
       if (!event.repeat) moveSelectedBobbin(directions[event.code]);
       return;
@@ -1950,12 +2046,14 @@ function handleKeyDown(event) {
   }
   if (event.code === "Enter" && !event.repeat) {
     event.preventDefault();
-    stitchSelectedBobbin();
+    if (isGameplayActive()) stitchSelectedBobbin();
   }
   if (event.code === "Escape" && !event.repeat) {
     event.preventDefault();
-    if (state.selectedBobbinId) clearBobbinSelection();
-    else pauseGame();
+    if (isGameplayActive() || state.gameState === GAME_STATES.PAUSED) {
+      if (state.selectedBobbinId) clearBobbinSelection();
+      else pauseGame();
+    }
   }
 }
 
@@ -1974,15 +2072,18 @@ function bindDirectionButtons() {
       event.preventDefault();
       button.classList.add("is-pressed");
       button.setPointerCapture(event.pointerId);
+      if (state.gameState === GAME_STATES.MENU) startGame();
+      if (!isGameplayActive()) return;
       if (state.selectedBobbinId) {
         moveSelectedBobbin(direction);
         return;
       }
       heldDirections.add(direction);
-      if (state.mode === "ready") startGame();
     });
     button.addEventListener("click", (event) => {
-      if (event.detail === 0 && state.selectedBobbinId) moveSelectedBobbin(direction);
+      if (event.detail !== 0) return;
+      if (state.gameState === GAME_STATES.MENU) startGame();
+      if (isGameplayActive() && state.selectedBobbinId) moveSelectedBobbin(direction);
     });
     button.addEventListener("pointerup", release);
     button.addEventListener("pointercancel", release);
@@ -1994,17 +2095,20 @@ startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
 stitchButton.addEventListener("click", stitchSelectedBobbin);
 nextLevelButton.addEventListener("click", advanceToNextLevel);
-resultRestartButton.addEventListener("click", restartLevel);
+resultRestartButton.addEventListener("click", handleResultRestart);
 canvas.addEventListener("pointerdown", (event) => {
   event.preventDefault();
+  if (!isGameplayActive()) return;
   selectBobbinAtPointer(event);
 });
 window.addEventListener("keydown", handleKeyDown);
 window.addEventListener("keyup", handleKeyUp);
 window.addEventListener("blur", () => {
-  keysDown.clear();
-  heldDirections.clear();
-  if (state.mode === "playing") pauseGame();
+  clearGameplayInput();
+  if (isGameplayActive()) pauseGame();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && isGameplayActive()) pauseGame();
 });
 window.addEventListener("resize", resizeCanvas);
 bindDirectionButtons();
@@ -2012,6 +2116,7 @@ state.bobbins = createBobbins();
 updateLevelHud();
 updatePatternProgress();
 updateSelectedBobbinHud();
+syncStateControls();
 updateTimerDisplay();
 resizeCanvas();
 requestAnimationFrame(frame);
