@@ -115,7 +115,7 @@ h1 span { color: var(--lilac); }
 .result-actions { display: flex; justify-content: center; gap: 9px; }
 .result-actions .button { min-width: 140px; }
 .result-actions [hidden], .result-note[hidden] { display: none; }
-.penumbra-notice { position: absolute; z-index: 2; top: 21px; left: 50%; max-width: calc(100% - 36px); padding: 7px 12px; transform: translateX(-50%); border: 1px solid rgba(255, 207, 132, 0.55); border-radius: 6px; background: rgba(26, 20, 39, 0.9); box-shadow: 0 0 18px rgba(255, 177, 80, 0.18); color: #ffda9a; font: 600 9px "Cascadia Mono", Consolas, monospace; letter-spacing: 0.1em; text-align: center; white-space: nowrap; pointer-events: none; }
+.penumbra-notice { position: absolute; z-index: 2; top: 21px; left: 50%; max-width: calc(100% - 36px); padding: 7px 12px; transform: translateX(-50%); border: 1px solid rgba(255, 207, 132, 0.55); border-radius: 6px; background: rgba(26, 20, 39, 0.9); box-shadow: 0 0 18px rgba(255, 177, 80, 0.18); color: #ffda9a; font: 600 9px "Cascadia Mono", Consolas, monospace; letter-spacing: 0.1em; line-height: 1.4; text-align: center; white-space: normal; pointer-events: none; }
 .penumbra-notice.is-active { border-color: rgba(193, 168, 255, 0.65); background: rgba(21, 19, 42, 0.92); box-shadow: 0 0 20px rgba(151, 127, 214, 0.28); color: #d3c4ff; }
 .penumbra-notice[hidden] { display: none; }
 .canvas-caption { position: absolute; right: 25px; bottom: 13px; left: 25px; display: flex; justify-content: space-between; color: rgba(220, 218, 237, 0.48); font-size: 8px; pointer-events: none; }

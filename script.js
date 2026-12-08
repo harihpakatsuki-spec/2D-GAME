@@ -68,6 +68,12 @@ const LEVELS = [
     moveLimit: 10,
     hazardDelay: 6,
     hazardAfterTutorial: false,
+    hazardSchedules: [
+      { rail: 1, offset: 0, cycleDuration: 14, warningDuration: 4, sweepDuration: 4.5 },
+      { rail: 2, offset: 7, cycleDuration: 16, warningDuration: 4, sweepDuration: 4.5 }
+    ],
+    hazardZoneCount: 2,
+    hazardBandWidth: 0.075,
     splitAt: 0.5,
     trackPositions: [0.16, 0.28, 0.4, 0.6, 0.72, 0.84],
     bobbins: [
@@ -199,6 +205,13 @@ function formatLevelNumber(level) {
   return String(level).padStart(2, "0");
 }
 
+function getPenumbraHint() {
+  const schedules = getCurrentLevel().hazardSchedules;
+  if (!schedules) return "Watch for the solar penumbra.";
+  const warningSeconds = Math.min(...schedules.map((schedule) => schedule.warningDuration));
+  return `Shadows reverse across two zones per rail; staggered ${warningSeconds}-second warnings show their direction.`;
+}
+
 function updateLevelHud() {
   const level = getCurrentLevel();
   const levelNumber = formatLevelNumber(state.level);
@@ -252,7 +265,7 @@ function createBobbins() {
       movementDuration: 0,
       confirmationTime: 0,
       penumbraLockTime: 0,
-      lastPenumbraCycle: -1,
+      lastPenumbraEventKey: "",
       stitchAnimationTime: 0,
       stitchAnimationDuration: 1.1
     };
@@ -273,52 +286,118 @@ function getRailX(position) {
   return left + usableWidth * position.x;
 }
 
-function getPenumbraState() {
-  if (state.mode !== "playing" && state.mode !== "paused") return null;
+function createPenumbraHazard(rail, elapsed, schedule) {
+  if (elapsed < schedule.offset) return null;
+  const cycleElapsed = elapsed - schedule.offset;
+  const cycle = Math.floor(cycleElapsed / schedule.cycleDuration);
+  const cycleTime = cycleElapsed % schedule.cycleDuration;
+  let phase;
+  let progress = 0;
+  if (cycleTime < schedule.warningDuration) {
+    phase = "warning";
+  } else if (cycleTime < schedule.warningDuration + schedule.sweepDuration) {
+    phase = "active";
+    progress = (cycleTime - schedule.warningDuration) / schedule.sweepDuration;
+  } else {
+    return null;
+  }
+
+  return {
+    eventKey: `rail-${rail}-cycle-${cycle}`,
+    cycle,
+    rail,
+    phase,
+    progress,
+    direction: schedule.alternateDirection && cycle % 2 === 1 ? -1 : 1,
+    zoneCount: schedule.zoneCount || 1,
+    bandWidth: schedule.bandWidth || PENUMBRA_BAND_WIDTH,
+    warningDuration: schedule.warningDuration
+  };
+}
+
+function getPenumbraHazards() {
+  if (state.mode !== "playing" && state.mode !== "paused") return [];
   const level = getCurrentLevel();
   let onset = level.hazardDelay;
   if (level.hazardAfterTutorial) {
-    if (state.tutorialCompletedAt === null) return null;
+    if (state.tutorialCompletedAt === null) return [];
     onset += state.tutorialCompletedAt;
   }
 
-  const elapsedSinceOnset = state.elapsed - onset;
-  if (elapsedSinceOnset < 0) return null;
-  const cycle = Math.floor(elapsedSinceOnset / PENUMBRA_CYCLE_DURATION);
-  const cycleTime = elapsedSinceOnset % PENUMBRA_CYCLE_DURATION;
+  const elapsed = state.elapsed - onset;
+  if (elapsed < 0) return [];
+  if (level.hazardSchedules) {
+    return level.hazardSchedules
+      .map((schedule) => createPenumbraHazard(schedule.rail, elapsed, {
+        ...schedule,
+        alternateDirection: true,
+        zoneCount: level.hazardZoneCount,
+        bandWidth: level.hazardBandWidth
+      }))
+      .filter(Boolean);
+  }
+
+  const cycle = Math.floor(elapsed / PENUMBRA_CYCLE_DURATION);
   const rail = BOBBIN_RAILS[cycle % BOBBIN_RAILS.length];
-  if (cycleTime < PENUMBRA_WARNING_DURATION) {
-    return { cycle, rail, phase: "warning", progress: 0 };
-  }
-  if (cycleTime < PENUMBRA_WARNING_DURATION + PENUMBRA_SWEEP_DURATION) {
-    return {
-      cycle,
-      rail,
-      phase: "active",
-      progress: (cycleTime - PENUMBRA_WARNING_DURATION) / PENUMBRA_SWEEP_DURATION
-    };
-  }
-  return null;
+  const hazard = createPenumbraHazard(rail, elapsed, {
+    offset: 0,
+    cycleDuration: PENUMBRA_CYCLE_DURATION,
+    warningDuration: PENUMBRA_WARNING_DURATION,
+    sweepDuration: PENUMBRA_SWEEP_DURATION,
+    bandWidth: PENUMBRA_BAND_WIDTH
+  });
+  return hazard ? [hazard] : [];
 }
 
-function getPenumbraBand(hazard) {
-  const bandWidth = state.width * PENUMBRA_BAND_WIDTH;
-  const left = -bandWidth + (state.width + bandWidth) * hazard.progress;
-  return { left, right: left + bandWidth };
+function getPenumbraZones(hazard) {
+  const level = getCurrentLevel();
+  if (hazard.zoneCount > 1 && level.splitAt !== null) {
+    const positions = level.trackPositions;
+    const leftEnd = positions.filter((position) => position < level.splitAt).pop();
+    const rightStart = positions.find((position) => position > level.splitAt);
+    if (leftEnd !== undefined && rightStart !== undefined) {
+      return [
+        { left: getRailX({ x: positions[0] }), right: getRailX({ x: leftEnd }) },
+        { left: getRailX({ x: rightStart }), right: getRailX({ x: positions[positions.length - 1] }) }
+      ];
+    }
+  }
+  return [{ left: state.width * 0.115, right: state.width * 0.885 }];
 }
 
-function isPenumbraPosition(position, hazard = getPenumbraState()) {
-  if (!hazard || hazard.phase !== "active" || !position) return false;
-  if (Math.abs(position.rail - hazard.rail) > 0.16) return false;
-  const x = getRailX(position);
-  const band = getPenumbraBand(hazard);
+function getPenumbraBands(hazard) {
+  const bandWidth = state.width * hazard.bandWidth;
+  if (hazard.zoneCount === 1) {
+    const left = -bandWidth + (state.width + bandWidth) * hazard.progress;
+    return [{ left, right: left + bandWidth, direction: 1 }];
+  }
+
+  return getPenumbraZones(hazard).map((zone, index) => {
+    const direction = hazard.direction * (index === 0 ? 1 : -1);
+    const start = zone.left - bandWidth;
+    const distance = zone.right - start;
+    const left = direction > 0
+      ? start + distance * hazard.progress
+      : zone.right - distance * hazard.progress;
+    return { left, right: left + bandWidth, direction };
+  });
+}
+
+function isPenumbraPosition(position, hazards = getPenumbraHazards()) {
+  if (!position) return false;
   const edgeSkew = state.height * 0.035;
-  return x >= band.left - edgeSkew && x <= band.right + edgeSkew;
+  return hazards.some((hazard) => {
+    if (hazard.phase !== "active" || Math.abs(position.rail - hazard.rail) > 0.16) return false;
+    const x = getRailX(position);
+    return getPenumbraBands(hazard).some(
+      (band) => x >= band.left - edgeSkew && x <= band.right + edgeSkew
+    );
+  });
 }
 
 function updatePenumbraNotice() {
-  const hazard = getPenumbraState();
-  if (!hazard) {
+  const hazards = getPenumbraHazards();
+  if (hazards.length === 0) {
     if (!penumbraNoticeElement.hidden) {
       penumbraNoticeElement.hidden = true;
       penumbraNoticeElement.textContent = "";
@@ -328,18 +407,29 @@ function updatePenumbraNotice() {
     return;
   }
 
-  const railLabel = `RAIL 0${hazard.rail}`;
-  const notice = hazard.phase === "warning"
-    ? `SOLAR PENUMBRA APPROACHING · ${railLabel}`
-    : `PENUMBRA CROSSING · ${railLabel}`;
-  const eventKey = `${hazard.cycle}-${hazard.phase}`;
+  const eventKey = hazards.map((hazard) => `${hazard.eventKey}-${hazard.phase}`).join("|");
   if (state.penumbraEventKey !== eventKey) {
     state.penumbraEventKey = eventKey;
-    setMessage(hazard.phase === "warning"
-      ? `Solar penumbra approaching ${railLabel}. Move bobbins away from the amber warning band.`
-      : `Solar penumbra crossing ${railLabel}. Bobbin movement slows inside the shadow.`);
-    penumbraNoticeElement.textContent = notice;
-    penumbraNoticeElement.classList.toggle("is-active", hazard.phase === "active");
+    const descriptions = hazards.map((hazard) => {
+      const direction = hazard.direction > 0
+        ? "left-to-right / right-to-left"
+        : "right-to-left / left-to-right";
+      const pattern = hazard.zoneCount > 1
+        ? `two opposing zones sweep ${direction}`
+        : "a shadow band crosses the rail";
+      return hazard.phase === "warning"
+        ? `Rail 0${hazard.rail} warning: ${pattern}; sweep begins in ${hazard.warningDuration} seconds.`
+        : `Rail 0${hazard.rail} crossing: ${pattern}. Avoid the moving shadow bands.`;
+    });
+    const notices = hazards.map((hazard) => hazard.phase === "warning"
+      ? `RAIL 0${hazard.rail} · ${hazard.zoneCount > 1 ? "TWO-ZONE WARNING" : "WARNING"} · ${hazard.warningDuration}S`
+      : `RAIL 0${hazard.rail} · ${hazard.zoneCount > 1 ? "DUAL SWEEP" : "CROSSING"}`);
+    setMessage(descriptions.join(" "));
+    penumbraNoticeElement.textContent = notices.join("  ·  ");
+    penumbraNoticeElement.classList.toggle(
+      "is-active",
+      hazards.some((hazard) => hazard.phase === "active")
+    );
     penumbraNoticeElement.hidden = false;
   }
 }
@@ -485,7 +575,7 @@ function registerPenumbraContact(bobbin, hazard) {
     bobbin.movementState = "idle";
   }
 
-  bobbin.lastPenumbraCycle = hazard.cycle;
+  bobbin.lastPenumbraEventKey = hazard.eventKey;
   bobbin.penumbraLockTime = PENUMBRA_STUN_DURATION;
   bobbin.confirmationTime = 0;
   state.railFeedback = {
@@ -502,15 +592,16 @@ function registerPenumbraContact(bobbin, hazard) {
 }
 
 function updateBobbins(deltaTime) {
-  const hazard = getPenumbraState();
+  const hazards = getPenumbraHazards();
   state.bobbins.forEach((bobbin) => {
     bobbin.penumbraLockTime = Math.max(0, bobbin.penumbraLockTime - deltaTime);
-    if (hazard
-      && hazard.phase === "active"
-      && !bobbin.locked
-      && bobbin.lastPenumbraCycle !== hazard.cycle
-      && isPenumbraPosition(bobbin.currentPosition, hazard)) {
-      registerPenumbraContact(bobbin, hazard);
+    const contactHazard = !bobbin.locked && hazards.find((hazard) =>
+      hazard.phase === "active"
+      && bobbin.lastPenumbraEventKey !== hazard.eventKey
+      && isPenumbraPosition(bobbin.currentPosition, [hazard])
+    );
+    if (contactHazard) {
+      registerPenumbraContact(bobbin, contactHazard);
       return;
     }
 
@@ -533,7 +624,7 @@ function updateBobbins(deltaTime) {
     }
     if (bobbin.locked || bobbin.penumbraLockTime > 0 || bobbin.movementState !== "moving") return;
 
-    const inPenumbra = isPenumbraPosition(bobbin.currentPosition);
+    const inPenumbra = isPenumbraPosition(bobbin.currentPosition, hazards);
     const movementRate = inPenumbra ? 0.35 : 1;
     bobbin.movementProgress = Math.min(
       1,
@@ -627,7 +718,7 @@ function startGame() {
     ? `Level ${formatLevelNumber(state.level)}: move Bobbin ${selectedBobbin.id.slice(-3)} to ${formatBobbinPosition(selectedBobbin.assignedTarget)} with the arrow keys or direction pad.`
     : state.level === 1
       ? "Level 01 tutorial: select either bobbin to inspect its charge and seam target."
-      : `Split-lane challenge: four bobbins, ${getCurrentLevel().moveLimit} moves. Same charges cannot share a lane; watch for the penumbra.`);
+      : `Split-lane challenge: four bobbins, ${getCurrentLevel().moveLimit} moves. Same charges cannot share a rail. ${getPenumbraHint()}`);
   startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
   draw();
 }
@@ -668,7 +759,7 @@ function resetGame() {
   setStatus("Ready", false);
   setMessage(state.level === 1
     ? "Level 01 tutorial: select either bobbin to inspect its charge and seam target."
-    : `Level 02 split-lane challenge: ${getCurrentLevel().moveLimit} moves to stitch four seams. Same-charge collisions still apply.`);
+    : `Level 02 split-lane challenge: ${getCurrentLevel().moveLimit} moves to stitch four seams. Same-charge collisions still apply. ${getPenumbraHint()}`);
   startButton.innerHTML = 'Begin study <span aria-hidden="true">↗</span>';
   draw();
 }
@@ -1559,68 +1650,108 @@ function drawRailFeedback() {
 }
 
 function drawPenumbraHazard() {
-  const hazard = getPenumbraState();
-  if (!hazard) return;
-
+  const hazards = getPenumbraHazards();
   const { width, height } = state;
-  const railY = getRailY(hazard.rail);
-  const balconyY = hazard.rail === 1 ? height * 0.34 : height * 0.78;
-  context.save();
+  hazards.forEach((hazard) => {
+    const railY = getRailY(hazard.rail);
+    const balconyY = hazard.rail === 1 ? height * 0.34 : height * 0.78;
+    context.save();
 
-  if (hazard.phase === "warning") {
-    const pulse = 0.5 + (Math.sin(state.elapsed * 7) + 1) * 0.18;
-    const warningTop = Math.min(railY, balconyY) - height * 0.014;
-    const warningHeight = Math.abs(railY - balconyY) + height * 0.028;
-    context.globalAlpha = pulse;
-    context.fillStyle = "rgba(255, 190, 101, 0.13)";
-    context.fillRect(0, warningTop, width, warningHeight);
-    context.strokeStyle = "rgba(255, 207, 132, 0.9)";
-    context.shadowColor = "#ffb84d";
-    context.shadowBlur = 10;
-    context.lineWidth = 2;
-    context.beginPath();
-    context.moveTo(width * 0.115, railY);
-    context.lineTo(width * 0.885, railY);
-    context.stroke();
-    context.shadowBlur = 0;
-    context.setLineDash([5, 6]);
-    context.lineWidth = 1;
-    context.beginPath();
-    context.moveTo(0, balconyY);
-    context.lineTo(width, balconyY);
-    context.stroke();
-  } else {
-    const band = getPenumbraBand(hazard);
-    const top = hazard.rail === 1 ? height * 0.27 : height * 0.61;
-    const bottom = hazard.rail === 1 ? height * 0.47 : height * 0.84;
-    const skew = height * 0.035;
-    const shade = context.createLinearGradient(band.left, 0, band.right, 0);
-    shade.addColorStop(0, "rgba(23, 19, 51, 0.12)");
-    shade.addColorStop(0.28, "rgba(15, 17, 40, 0.67)");
-    shade.addColorStop(0.72, "rgba(19, 17, 43, 0.74)");
-    shade.addColorStop(1, "rgba(39, 31, 68, 0.1)");
-    context.fillStyle = shade;
-    context.beginPath();
-    context.moveTo(band.left + skew, top);
-    context.lineTo(band.right + skew, top);
-    context.lineTo(band.right - skew, bottom);
-    context.lineTo(band.left - skew, bottom);
-    context.closePath();
-    context.fill();
+    if (hazard.phase === "warning") {
+      const pulse = 0.5 + (Math.sin(state.elapsed * 7) + 1) * 0.18;
+      const warningTop = Math.min(railY, balconyY) - height * 0.014;
+      const warningHeight = Math.abs(railY - balconyY) + height * 0.028;
+      context.globalAlpha = pulse;
+      context.fillStyle = "rgba(255, 190, 101, 0.13)";
 
-    context.strokeStyle = "rgba(227, 197, 141, 0.55)";
-    context.shadowColor = "rgba(167, 146, 207, 0.85)";
-    context.shadowBlur = 12;
-    context.lineWidth = 1.5;
-    context.beginPath();
-    context.moveTo(band.left + skew, top);
-    context.lineTo(band.left - skew, bottom);
-    context.moveTo(band.right + skew, top);
-    context.lineTo(band.right - skew, bottom);
-    context.stroke();
-  }
+      if (hazard.zoneCount === 1) {
+        context.fillRect(0, warningTop, width, warningHeight);
+        context.strokeStyle = "rgba(255, 207, 132, 0.9)";
+        context.shadowColor = "#ffb84d";
+        context.shadowBlur = 10;
+        context.lineWidth = 2;
+        context.beginPath();
+        context.moveTo(width * 0.115, railY);
+        context.lineTo(width * 0.885, railY);
+        context.stroke();
+        context.shadowBlur = 0;
+        context.setLineDash([5, 6]);
+        context.lineWidth = 1;
+        context.beginPath();
+        context.moveTo(0, balconyY);
+        context.lineTo(width, balconyY);
+        context.stroke();
+      } else {
+        const zones = getPenumbraZones(hazard);
+        const bands = getPenumbraBands(hazard);
+        zones.forEach((zone, index) => {
+          const direction = hazard.direction * (index === 0 ? 1 : -1);
+          const arrowX = direction > 0
+            ? zone.right - width * 0.018
+            : zone.left + width * 0.018;
+          const arrowSize = Math.max(3, width * 0.008);
+          context.fillStyle = "rgba(255, 190, 101, 0.13)";
+          context.fillRect(zone.left, warningTop, zone.right - zone.left, warningHeight);
+          context.strokeStyle = "rgba(255, 207, 132, 0.9)";
+          context.shadowColor = "#ffb84d";
+          context.shadowBlur = 10;
+          context.lineWidth = 2;
+          context.beginPath();
+          context.moveTo(zone.left, railY);
+          context.lineTo(zone.right, railY);
+          context.stroke();
+          context.shadowBlur = 0;
+          context.setLineDash([5, 6]);
+          context.lineWidth = 1;
+          context.beginPath();
+          context.moveTo(zone.left, balconyY);
+          context.lineTo(zone.right, balconyY);
+          context.stroke();
+          context.setLineDash([]);
+          context.beginPath();
+          context.moveTo(arrowX - direction * arrowSize, balconyY - arrowSize);
+          context.lineTo(arrowX, balconyY);
+          context.lineTo(arrowX - direction * arrowSize, balconyY + arrowSize);
+          context.stroke();
+          context.fillStyle = "rgba(255, 222, 164, 0.55)";
+          context.fillRect(bands[index].left, railY - 5, bands[index].right - bands[index].left, 10);
+        });
+      }
+    } else {
+      const bands = getPenumbraBands(hazard);
+      const top = hazard.rail === 1 ? height * 0.27 : height * 0.61;
+      const bottom = hazard.rail === 1 ? height * 0.47 : height * 0.84;
+      const skew = height * 0.035;
+      bands.forEach((band) => {
+        const shade = context.createLinearGradient(band.left, 0, band.right, 0);
+        shade.addColorStop(0, "rgba(23, 19, 51, 0.12)");
+        shade.addColorStop(0.28, "rgba(15, 17, 40, 0.67)");
+        shade.addColorStop(0.72, "rgba(19, 17, 43, 0.74)");
+        shade.addColorStop(1, "rgba(39, 31, 68, 0.1)");
+        context.fillStyle = shade;
+        context.beginPath();
+        context.moveTo(band.left + skew, top);
+        context.lineTo(band.right + skew, top);
+        context.lineTo(band.right - skew, bottom);
+        context.lineTo(band.left - skew, bottom);
+        context.closePath();
+        context.fill();
 
-  context.restore();
+        context.strokeStyle = "rgba(227, 197, 141, 0.55)";
+        context.shadowColor = "rgba(167, 146, 207, 0.85)";
+        context.shadowBlur = 12;
+        context.lineWidth = 1.5;
+        context.beginPath();
+        context.moveTo(band.left + skew, top);
+        context.lineTo(band.left - skew, bottom);
+        context.moveTo(band.right + skew, top);
+        context.lineTo(band.right - skew, bottom);
+        context.stroke();
+      });
+    }
+
+    context.restore();
+  });
 }
 
 function drawEnvironment() {
