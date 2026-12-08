@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10121f">
+    <title>Umbra–Penumbra Bobbin Observatory</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="script.js" defer></script>
+  </head>
+  <body>
+    <main class="game-shell">
+      <header class="masthead">
+        <div class="title-lockup">
+          <span class="eyebrow">A little cosmic field study</span>
+          <h1>Umbra–Penumbra <span>Bobbin Observatory</span></h1>
+        </div>
+        <div class="observatory-mark" aria-hidden="true">
+          <span class="mark-orbit"></span>
+          <span class="mark-moon"></span>
+        </div>
+      </header>
+
+      <section class="game-panel" aria-label="Game">
+        <div class="hud" aria-label="Game status">
+          <div class="hud-item">
+            <span class="hud-label">Starlight</span>
+            <span class="hud-value"><span id="score">0</span><span class="hud-divider">/</span><span id="goal">5</span></span>
+          </div>
+          <div class="hud-item hud-location">
+            <span class="hud-label">Observatory</span>
+            <span class="hud-value">Noctilucent field</span>
+          </div>
+          <div class="hud-item hud-status">
+            <span class="status-dot" id="status-dot"></span>
+            <span class="hud-value" id="status">Ready</span>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="game-canvas" aria-label="Move the bobbin with the arrow keys or WASD to collect five starlight motes.">
+            Your browser does not support HTML Canvas.
+          </canvas>
+          <div class="canvas-caption" aria-hidden="true">
+            <span>FIELD NOTES <b>001</b></span>
+            <span>UMBRA / PENUMBRA</span>
+          </div>
+        </div>
+
+        <div class="game-footer">
+          <p class="message" id="message" role="status" aria-live="polite">The observatory is quiet. Ready when you are.</p>
+          <div class="action-row">
+            <div class="move-controls" aria-label="Movement controls">
+              <button class="direction-button" type="button" data-direction="up" aria-label="Move up">↑</button>
+              <button class="direction-button" type="button" data-direction="left" aria-label="Move left">←</button>
+              <button class="direction-button" type="button" data-direction="down" aria-label="Move down">↓</button>
+              <button class="direction-button" type="button" data-direction="right" aria-label="Move right">→</button>
+            </div>
+            <div class="game-actions">
+              <button class="button button-quiet" id="reset-button" type="button">Reset</button>
+              <button class="button button-primary" id="start-button" type="button">Begin study <span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="page-note">
+        <span>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys</span>
+        <span class="note-separator" aria-hidden="true">✳</span>
+        <span>Gather the wandering light</span>
+      </footer>
+    </main>
+  </body>
+</html>
