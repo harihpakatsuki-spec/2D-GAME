@@ -88,6 +88,8 @@ const PLAYER_SPEED = 220;
 const MAX_FRAME_DELTA = 0.25;
 const MAX_SIMULATION_STEP = 1 / 60;
 const MAX_PARTICLES = 240;
+const LOGICAL_WIDTH = 720;
+const LOGICAL_HEIGHT = 450;
 const GAME_STATES = Object.freeze({
   MENU: "menu",
   TUTORIAL: "tutorial",
@@ -376,13 +378,21 @@ function transitionGameState(nextState) {
 
 function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
-  state.width = Math.max(1, bounds.width);
-  state.height = Math.max(1, bounds.height);
+  if (!bounds.width || !bounds.height) return;
+  state.width = LOGICAL_WIDTH;
+  state.height = LOGICAL_HEIGHT;
   state.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(state.width * state.pixelRatio);
-  canvas.height = Math.round(state.height * state.pixelRatio);
-  context.setTransform(state.pixelRatio, 0, 0, state.pixelRatio, 0, 0);
-  createBackgroundStars();
+  canvas.width = Math.max(1, Math.round(bounds.width * state.pixelRatio));
+  canvas.height = Math.max(1, Math.round(bounds.height * state.pixelRatio));
+  context.setTransform(
+    canvas.width / state.width,
+    0,
+    0,
+    canvas.height / state.height,
+    0,
+    0
+  );
+  if (!state.stars.length) createBackgroundStars();
 
   if (!state.player.x || !state.player.y) {
     state.player.x = state.width / 2;
@@ -391,7 +401,6 @@ function resizeCanvas() {
     state.player.x = clamp(state.player.x, PLAYER_RADIUS, state.width - PLAYER_RADIUS);
     state.player.y = clamp(state.player.y, PLAYER_RADIUS, state.height - PLAYER_RADIUS);
   }
-  if (state.motes.length) placeMotes(state.motes);
   draw();
 }
 
@@ -1734,7 +1743,7 @@ function selectBobbinAtPointer(event) {
     x: ((event.clientX - bounds.left) / bounds.width) * state.width,
     y: ((event.clientY - bounds.top) / bounds.height) * state.height
   };
-  const hitRadius = 24;
+  const hitRadius = 24 * Math.max(state.width / bounds.width, state.height / bounds.height);
   const bobbin = state.bobbins
     .map((item) => ({
       item,
@@ -2968,8 +2977,10 @@ stitchButton.addEventListener("click", stitchSelectedBobbin);
 nextLevelButton.addEventListener("click", advanceToNextLevel);
 resultRestartButton.addEventListener("click", handleResultRestart);
 canvas.addEventListener("pointerdown", (event) => {
+  if (!isGameplayActive()
+    || event.isPrimary === false
+    || (event.pointerType === "mouse" && event.button !== 0)) return;
   event.preventDefault();
-  if (!isGameplayActive()) return;
   selectBobbinAtPointer(event);
 });
 window.addEventListener("keydown", handleKeyDown);
@@ -2983,6 +2994,11 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && isGameplayActive()) pauseGame();
 });
 window.addEventListener("resize", resizeCanvas);
+window.addEventListener("orientationchange", resizeCanvas);
+if (typeof ResizeObserver === "function") {
+  const canvasResizeObserver = new ResizeObserver(resizeCanvas);
+  canvasResizeObserver.observe(canvas);
+}
 bindDirectionButtons();
 bindAudioControls();
 progress = loadProgress();
