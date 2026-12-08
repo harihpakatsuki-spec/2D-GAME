@@ -46,6 +46,9 @@ const PENUMBRA_BAND_WIDTH = 0.14;
 const PENUMBRA_STUN_DURATION = 1.5;
 const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
+const MAX_FRAME_DELTA = 0.25;
+const MAX_SIMULATION_STEP = 1 / 60;
+const MAX_PARTICLES = 240;
 const GAME_STATES = Object.freeze({
   MENU: "menu",
   TUTORIAL: "tutorial",
@@ -123,6 +126,7 @@ const state = {
   lastFrame: 0,
   level: 1,
   elapsed: 0,
+  animationTime: 0,
   gameState: GAME_STATES.MENU,
   resumeGameState: null,
   score: 0,
@@ -130,6 +134,7 @@ const state = {
   movesUsed: 0,
   player: { x: 0, y: 0 },
   motes: [],
+  particles: [],
   stars: [],
   bobbins: [],
   nextBobbinId: 1,
@@ -216,6 +221,38 @@ function createMotes(count) {
     y: 0,
     phase: Math.random() * Math.PI * 2
   }));
+}
+
+function spawnParticleBurst(x, y, count, colors, speed = 48) {
+  for (let index = 0; index < count; index += 1) {
+    const angle = Math.random() * Math.PI * 2;
+    const velocity = speed * (0.45 + Math.random() * 0.75);
+    const lifetime = 0.45 + Math.random() * 0.55;
+    state.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * velocity,
+      vy: Math.sin(angle) * velocity,
+      life: lifetime,
+      maxLife: lifetime,
+      size: 1 + Math.random() * 2,
+      color: colors[index % colors.length]
+    });
+  }
+  if (state.particles.length > MAX_PARTICLES) {
+    state.particles.splice(0, state.particles.length - MAX_PARTICLES);
+  }
+}
+
+function updateParticles(deltaTime) {
+  state.particles = state.particles.filter((particle) => {
+    particle.life -= deltaTime;
+    particle.x += particle.vx * deltaTime;
+    particle.y += particle.vy * deltaTime;
+    particle.vy += 28 * deltaTime;
+    particle.vx *= Math.exp(-1.4 * deltaTime);
+    return particle.life > 0;
+  });
 }
 
 function enableGameAudio() {
@@ -625,6 +662,13 @@ function requestBobbinMove(bobbin, target) {
 
 function registerPenumbraContact(bobbin, hazard) {
   const impactPosition = { ...bobbin.currentPosition };
+  spawnParticleBurst(
+    getRailX(impactPosition),
+    getRailY(impactPosition.rail),
+    16,
+    ["#ffcb78", "#c5a5ff", "#fff0c4"],
+    42
+  );
   const wasMoving = bobbin.movementState === "moving";
   if (wasMoving) {
     const safePosition = { ...bobbin.movementStartPosition };
@@ -675,6 +719,13 @@ function updateBobbins(deltaTime) {
         bobbin.stitched = true;
         bobbin.movementState = "locked";
         bobbin.confirmationTime = 1.5;
+        spawnParticleBurst(
+          getRailX(bobbin.currentPosition),
+          getRailY(bobbin.currentPosition.rail),
+          18,
+          [bobbin.color, "#ffe39b", "#a7e7ce"],
+          46
+        );
         const complete = updatePatternProgress();
         const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
         if (complete) {
@@ -719,6 +770,13 @@ function updateBobbins(deltaTime) {
       bobbin.movementState = isBobbinStitched(bobbin) ? "locked" : "idle";
       if (isAtAssignedTarget(bobbin)) {
         bobbin.confirmationTime = 0;
+        spawnParticleBurst(
+          getRailX(bobbin.currentPosition),
+          getRailY(bobbin.currentPosition.rail),
+          8,
+          [bobbin.color, "#fff0a8"],
+          28
+        );
         setMessage(`Bobbin ${bobbin.id.slice(-3)} reached its seam mark. Press Enter to stitch it.`);
       }
     }
@@ -815,6 +873,7 @@ function resetGame() {
   updateLevelHud();
   updatePenumbraNotice();
   state.motes = [];
+  state.particles = [];
   state.selectedBobbinId = null;
   state.bobbins = createBobbins();
   state.railFeedback = null;
@@ -903,6 +962,13 @@ function completeLevel() {
     : GAME_STATES.FINAL_VICTORY;
   transitionGameState(nextState);
   state.victoryElapsed = 0;
+  spawnParticleBurst(
+    state.width / 2,
+    state.height * 0.52,
+    48,
+    ["#ffe39b", "#d6c9ff", "#a7e7ce", "#ffffff"],
+    68
+  );
   state.penumbraEventKey = "";
   updatePenumbraNotice();
   setStatus(nextState === GAME_STATES.FINAL_VICTORY ? "Final victory" : "Level complete", true);
@@ -1259,12 +1325,22 @@ function collectMotes() {
 }
 
 function update(deltaTime) {
+  if (state.gameState !== GAME_STATES.PAUSED) {
+    state.animationTime += deltaTime;
+  }
   if (state.gameState === GAME_STATES.LEVEL_COMPLETED
     || state.gameState === GAME_STATES.FINAL_VICTORY) {
     state.victoryElapsed += deltaTime;
+    updateParticles(deltaTime);
     return;
   }
-  if (!isGameplayActive()) return;
+  if (!isGameplayActive()) {
+    if (state.gameState === GAME_STATES.MENU || state.gameState === GAME_STATES.GAME_OVER) {
+      updateParticles(deltaTime);
+    }
+    return;
+  }
+  updateParticles(deltaTime);
   if (state.railFeedback) {
     state.railFeedback.timeRemaining -= deltaTime;
     if (state.railFeedback.timeRemaining <= 0) state.railFeedback = null;
@@ -1285,7 +1361,7 @@ function update(deltaTime) {
 
 function drawStars() {
   state.stars.forEach((star) => {
-    const shimmer = 0.32 + (Math.sin(state.elapsed * 1.2 + star.phase) + 1) * 0.18;
+    const shimmer = 0.32 + (Math.sin(state.animationTime * 1.2 + star.phase) + 1) * 0.18;
     context.fillStyle = `rgba(218, 218, 255, ${shimmer})`;
     context.beginPath();
     context.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
@@ -1480,22 +1556,34 @@ function drawBobbinRail(y, index) {
   for (let indexPost = 0; indexPost < 5; indexPost += 1) {
     if (splitGap && indexPost === 2) continue;
     const postX = left + ((right - left) * indexPost) / 4;
+    const lightPulse = 0.55 + (Math.sin(state.animationTime * 2.4 + index * 1.7 + indexPost) + 1) * 0.2;
     context.fillStyle = "#6d7182";
     context.fillRect(postX - 2, y - height * 0.035, 4, height * 0.07);
+    context.globalAlpha = lightPulse;
+    context.shadowColor = "#ffe39b";
+    context.shadowBlur = 5 + lightPulse * 7;
     context.fillStyle = "#dfc585";
     context.beginPath();
     context.arc(postX, y, 3, 0, Math.PI * 2);
     context.fill();
+    context.globalAlpha = 1;
+    context.shadowBlur = 0;
   }
 
   if (splitGap) {
-    splitGap.forEach((postX) => {
+    splitGap.forEach((postX, lightIndex) => {
       context.fillStyle = "#b69b63";
       context.fillRect(postX - 2, y - height * 0.026, 4, height * 0.052);
+      const lightPulse = 0.65 + (Math.sin(state.animationTime * 3 + lightIndex * Math.PI) + 1) * 0.17;
+      context.globalAlpha = lightPulse;
+      context.shadowColor = "#ffe39b";
+      context.shadowBlur = 8 + lightPulse * 8;
       context.fillStyle = "#ffe39b";
       context.beginPath();
       context.arc(postX, y, 3.5, 0, Math.PI * 2);
       context.fill();
+      context.globalAlpha = 1;
+      context.shadowBlur = 0;
     });
   }
 
@@ -1509,7 +1597,11 @@ function drawBobbinRail(y, index) {
 
 function drawBobbin(bobbin) {
   const x = getRailX(bobbin.currentPosition);
-  const y = getRailY(bobbin.currentPosition.rail);
+  const railY = getRailY(bobbin.currentPosition.rail);
+  const bob = bobbin.movementState === "moving"
+    ? Math.sin(state.animationTime * 10 + bobbin.id.length) * 1.4
+    : 0;
+  const y = railY + bob;
   const isLocked = bobbin.locked;
   const isStitched = isBobbinStitched(bobbin);
   const isSelected = state.selectedBobbinId === bobbin.id;
@@ -1517,13 +1609,13 @@ function drawBobbin(bobbin) {
   context.save();
   context.translate(x, y);
   if (isSelected) {
-    const pulse = 1 + Math.sin(state.elapsed * 5) * 0.08;
+    const pulse = 1 + Math.sin(state.animationTime * 5) * 0.08;
     context.strokeStyle = "#fff0a8";
     context.shadowColor = "#ffe68a";
     context.shadowBlur = 16;
     context.lineWidth = 2;
     context.setLineDash([4, 3]);
-    context.lineDashOffset = -state.elapsed * 12;
+    context.lineDashOffset = -state.animationTime * 12;
     context.beginPath();
     context.arc(0, 0, 19 * pulse, 0, Math.PI * 2);
     context.stroke();
@@ -1562,6 +1654,20 @@ function drawBobbin(bobbin) {
   context.lineTo(5, 6);
   context.stroke();
 
+  context.save();
+  const windingDirection = bobbin.charge > 0 ? 1 : -1;
+  context.rotate(state.animationTime * windingDirection * (isLocked ? 0.35 : 0.85));
+  context.strokeStyle = "rgba(255, 255, 255, 0.48)";
+  context.lineWidth = 0.8;
+  context.beginPath();
+  context.ellipse(0, 0, 5.4, 7.2, 0, 0, Math.PI * 2);
+  context.moveTo(-3.5, -3);
+  context.lineTo(3.5, -3);
+  context.moveTo(-3.5, 3);
+  context.lineTo(3.5, 3);
+  context.stroke();
+  context.restore();
+
   context.fillStyle = "#182033";
   context.font = "bold 12px system-ui, sans-serif";
   context.textAlign = "center";
@@ -1589,13 +1695,13 @@ function drawBobbin(bobbin) {
     context.fillText("✓", 12, -13);
   }
   if (bobbin.penumbraLockTime > 0) {
-    const pulse = 1 + Math.sin(state.elapsed * 16) * 0.1;
+    const pulse = 1 + Math.sin(state.animationTime * 16) * 0.1;
     context.strokeStyle = "#ffca7b";
     context.shadowColor = "#ff9f4d";
     context.shadowBlur = 12;
     context.lineWidth = 2;
     context.setLineDash([2, 4]);
-    context.lineDashOffset = state.elapsed * 10;
+    context.lineDashOffset = state.animationTime * 10;
     context.beginPath();
     context.arc(0, 0, 21 * pulse, 0, Math.PI * 2);
     context.stroke();
@@ -1636,8 +1742,20 @@ function drawStitchingEffect(bobbin) {
   }
 
   const needleAngle = -Math.PI / 2 + progress * Math.PI * 2;
+  const needleX = Math.cos(needleAngle) * 17;
+  const needleY = Math.sin(needleAngle) * 17;
+  context.strokeStyle = "rgba(255, 242, 190, 0.9)";
+  context.lineWidth = 1;
+  context.setLineDash([2, 3]);
+  context.lineDashOffset = -state.animationTime * 14;
+  context.beginPath();
+  context.moveTo(-8, 2);
+  context.quadraticCurveTo(needleX * 0.55, needleY - 5, needleX, needleY);
+  context.stroke();
+  context.setLineDash([]);
+
   context.save();
-  context.translate(Math.cos(needleAngle) * 17, Math.sin(needleAngle) * 17);
+  context.translate(needleX, needleY);
   context.rotate(needleAngle);
   context.beginPath();
   context.moveTo(0, -4);
@@ -1658,7 +1776,9 @@ function drawBobbinTargets() {
     const atTarget = isAtAssignedTarget(bobbin);
     const isStitching = bobbin.movementState === "stitching";
     const color = stitched ? "#a7e7ce" : atTarget || isStitching ? "#ffe39b" : bobbin.color;
-    const pulse = stitched ? 1 : 1 + Math.sin(state.elapsed * 3 + bobbin.id.length) * 0.08;
+    const pulse = stitched
+      ? 0.94 + Math.sin(state.animationTime * 2 + bobbin.id.length) * 0.035
+      : 1 + Math.sin(state.animationTime * 3 + bobbin.id.length) * 0.08;
 
     context.save();
     context.globalAlpha = stitched ? 0.78 : 0.58;
@@ -1670,7 +1790,16 @@ function drawBobbinTargets() {
     context.beginPath();
     context.arc(x, y, 13 * pulse, 0, Math.PI * 2);
     context.stroke();
+    const orbitAngle = state.animationTime * (stitched ? 0.55 : 1.3) + bobbin.id.length;
+    const orbitX = x + Math.cos(orbitAngle) * 17;
+    const orbitY = y + Math.sin(orbitAngle) * 9;
+    context.globalAlpha = stitched ? 0.72 : 0.9;
+    context.shadowBlur = 8;
+    context.beginPath();
+    context.arc(orbitX, orbitY, 1.7, 0, Math.PI * 2);
+    context.fill();
     context.shadowBlur = 0;
+    context.globalAlpha = stitched ? 0.78 : 0.58;
     context.beginPath();
     context.moveTo(x, y - 5);
     context.lineTo(x + 5, y);
@@ -1712,7 +1841,7 @@ function drawRailFeedback() {
 
   const x = getRailX({ rail: feedback.rail, x: feedback.x });
   const y = getRailY(feedback.rail);
-  const pulse = 1 + Math.sin(state.elapsed * 9) * 0.12;
+  const pulse = 1 + Math.sin(state.animationTime * 9) * 0.12;
   const isPenumbra = ["solar-penumbra", "penumbra-contact", "penumbra-lock"].includes(feedback.reason);
   context.save();
   context.globalAlpha = Math.min(1, feedback.timeRemaining / 0.35);
@@ -1749,7 +1878,7 @@ function drawPenumbraHazard() {
     context.save();
 
     if (hazard.phase === "warning") {
-      const pulse = 0.5 + (Math.sin(state.elapsed * 7) + 1) * 0.18;
+      const pulse = 0.5 + (Math.sin(state.animationTime * 7) + 1) * 0.18;
       const warningTop = Math.min(railY, balconyY) - height * 0.014;
       const warningHeight = Math.abs(railY - balconyY) + height * 0.028;
       context.globalAlpha = pulse;
@@ -1828,6 +1957,22 @@ function drawPenumbraHazard() {
         context.closePath();
         context.fill();
 
+        context.globalAlpha = 0.34;
+        context.strokeStyle = "rgba(201, 188, 238, 0.88)";
+        context.lineWidth = 1;
+        context.setLineDash([6, 12]);
+        context.lineDashOffset = -state.animationTime * 24 * hazard.direction;
+        [0.35, 0.68].forEach((ratio) => {
+          const streakX = band.left + (band.right - band.left) * ratio;
+          const skewOffset = skew * (1 - 2 * ratio);
+          context.beginPath();
+          context.moveTo(streakX + skewOffset, top);
+          context.lineTo(streakX - skewOffset, bottom);
+          context.stroke();
+        });
+        context.setLineDash([]);
+        context.globalAlpha = 1;
+
         context.strokeStyle = "rgba(227, 197, 141, 0.55)";
         context.shadowColor = "rgba(167, 146, 207, 0.85)";
         context.shadowBlur = 12;
@@ -1890,7 +2035,7 @@ function drawOrbit() {
 }
 
 function drawMote(mote) {
-  const pulse = 1 + Math.sin(state.elapsed * 3 + mote.phase) * 0.14;
+  const pulse = 1 + Math.sin(state.animationTime * 3 + mote.phase) * 0.14;
   const radius = 6 * pulse;
   context.save();
   context.shadowColor = "#a7e7ce";
@@ -1905,12 +2050,23 @@ function drawMote(mote) {
   context.beginPath();
   context.arc(mote.x, mote.y, radius + 6, 0, Math.PI * 2);
   context.stroke();
+  const orbitAngle = state.animationTime * 1.4 + mote.phase;
+  context.fillStyle = "rgba(225, 255, 242, 0.9)";
+  context.beginPath();
+  context.arc(
+    mote.x + Math.cos(orbitAngle) * (radius + 7),
+    mote.y + Math.sin(orbitAngle) * (radius + 7),
+    1.2,
+    0,
+    Math.PI * 2
+  );
+  context.fill();
   context.restore();
 }
 
 function drawPlayer() {
   const { x, y } = state.player;
-  const bob = isGameplayActive() ? Math.sin(state.elapsed * 5) * 1.5 : 0;
+  const bob = Math.sin(state.animationTime * 5) * 1.5;
   context.save();
   context.translate(x, y + bob);
 
@@ -1942,6 +2098,21 @@ function drawPlayer() {
   context.quadraticCurveTo(0, 5, 8, 1);
   context.stroke();
   context.restore();
+}
+
+function drawParticles() {
+  state.particles.forEach((particle) => {
+    const alpha = Math.max(0, particle.life / particle.maxLife);
+    context.save();
+    context.globalAlpha = alpha;
+    context.fillStyle = particle.color;
+    context.shadowColor = particle.color;
+    context.shadowBlur = 7;
+    context.beginPath();
+    context.arc(particle.x, particle.y, particle.size * (0.55 + alpha * 0.45), 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+  });
 }
 
 function drawVictoryAnimation() {
@@ -2013,6 +2184,7 @@ function drawOverlay() {
 function draw() {
   if (!state.width || !state.height) return;
   drawEnvironment();
+  drawParticles();
   drawVictoryAnimation();
   drawRailFeedback();
   drawOrbit();
@@ -2023,9 +2195,15 @@ function draw() {
 }
 
 function frame(timestamp) {
-  const deltaTime = state.lastFrame ? Math.min((timestamp - state.lastFrame) / 1000, 0.04) : 0;
+  let remainingTime = state.lastFrame
+    ? Math.max(0, Math.min((timestamp - state.lastFrame) / 1000, MAX_FRAME_DELTA))
+    : 0;
   state.lastFrame = timestamp;
-  update(deltaTime);
+  while (remainingTime > 0) {
+    const deltaTime = Math.min(remainingTime, MAX_SIMULATION_STEP);
+    update(deltaTime);
+    remainingTime -= deltaTime;
+  }
   draw();
   requestAnimationFrame(frame);
 }
