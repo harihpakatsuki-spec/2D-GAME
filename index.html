@@ -8,16 +8,20 @@
     <link rel="stylesheet" href="style.css">
     <script src="script.js" defer></script>
   </head>
-  <body>
+  <body class="main-menu-open">
     <main class="game-shell">
+      <div id="game-interface" aria-hidden="true" inert>
       <header class="masthead">
         <div class="title-lockup">
           <span class="eyebrow">A little cosmic field study</span>
           <h1>Umbra–Penumbra <span>Bobbin Observatory</span></h1>
         </div>
-        <div class="observatory-mark" aria-hidden="true">
-          <span class="mark-orbit"></span>
-          <span class="mark-moon"></span>
+        <div class="masthead-tools">
+          <button class="menu-open-button" id="open-main-menu-button" type="button">Main menu</button>
+          <div class="observatory-mark" aria-hidden="true">
+            <span class="mark-orbit"></span>
+            <span class="mark-moon"></span>
+          </div>
         </div>
       </header>
 
@@ -155,6 +159,107 @@
         <span class="note-separator" aria-hidden="true">✳</span>
         <span>Optional bonus: collect motes with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>
       </footer>
+      </div>
+
+      <section class="main-menu" id="main-menu" role="dialog" aria-modal="true" aria-labelledby="main-menu-title" aria-describedby="main-menu-copy">
+        <div class="menu-sky" aria-hidden="true">
+          <span class="menu-dome"></span>
+          <span class="menu-dome-rib menu-dome-rib-one"></span>
+          <span class="menu-dome-rib menu-dome-rib-two"></span>
+          <span class="menu-orbit menu-orbit-one"></span>
+          <span class="menu-orbit menu-orbit-two"></span>
+          <span class="menu-rail menu-rail-one"></span>
+          <span class="menu-rail menu-rail-two"></span>
+        </div>
+        <div class="menu-card">
+          <div class="menu-brandline">
+            <span>Umbra–Penumbra Observatory</span>
+            <span class="menu-live-mark"><span></span> FIELD STUDY</span>
+          </div>
+          <p class="menu-kicker">A celestial instrument is waiting</p>
+          <h2 id="main-menu-title">Umbra–Penumbra <span>Bobbin Observatory</span></h2>
+          <p class="menu-intro" id="main-menu-copy">Align charged bobbins, follow the seam marks, and stitch the observatory back into balance.</p>
+
+          <div class="menu-launch-row">
+            <div class="menu-selection-summary">
+              <span class="hud-label">Selected study</span>
+              <strong id="menu-selected-level">Level 01 · Tutorial room</strong>
+            </div>
+            <button class="button button-primary menu-play-button" id="menu-play-button" type="button">Play</button>
+          </div>
+
+          <nav class="menu-navigation" aria-label="Main menu">
+            <button class="menu-nav-button" type="button" data-menu-panel="levels" aria-expanded="false">Level Selection</button>
+            <button class="menu-nav-button" type="button" data-menu-panel="instructions" aria-expanded="false">Instructions</button>
+            <button class="menu-nav-button" type="button" data-menu-panel="sound" aria-expanded="false">Sound Settings</button>
+            <button class="menu-nav-button" type="button" data-menu-panel="credits" aria-expanded="false">Credits</button>
+          </nav>
+
+          <div class="menu-panels" id="menu-panels" hidden>
+            <section class="menu-panel" id="menu-panel-levels" aria-labelledby="menu-levels-title" hidden>
+              <div class="menu-panel-heading">
+                <span class="menu-kicker">Choose a field study</span>
+                <h3 id="menu-levels-title" tabindex="-1">Level Selection</h3>
+              </div>
+              <div class="menu-level-options">
+                <button class="menu-level-option" type="button" data-menu-level="1" aria-pressed="true">
+                  <span class="menu-level-number">01 · TUTORIAL</span>
+                  <strong>Tutorial room</strong>
+                  <span>2 bobbins · 03:00 spool · Gentle hazard introduction</span>
+                </button>
+                <button class="menu-level-option" type="button" data-menu-level="2" aria-pressed="false">
+                  <span class="menu-level-number">02 · CHALLENGE</span>
+                  <strong>Split-lane challenge</strong>
+                  <span>4 bobbins · 01:15 spool · 10-move limit</span>
+                </button>
+              </div>
+              <button class="menu-back-button" type="button" data-menu-back>Back to menu</button>
+            </section>
+
+            <section class="menu-panel" id="menu-panel-instructions" aria-labelledby="menu-instructions-title" hidden>
+              <div class="menu-panel-heading">
+                <span class="menu-kicker">Field guide</span>
+                <h3 id="menu-instructions-title" tabindex="-1">How to play</h3>
+              </div>
+              <ol class="instruction-list">
+                <li><strong>Move bobbins.</strong> Select one, then use the arrow keys or direction pad to move between marked rail positions and available rails.</li>
+                <li><strong>Respect electrical charge.</strong> Positive and negative bobbins may share a rail; two bobbins with the same charge may not.</li>
+                <li><strong>Mind rail restrictions.</strong> Bobbins cannot leave the track, occupy another bobbin's position, or cross the split-lane gap.</li>
+                <li><strong>Follow the seam targets.</strong> Match a bobbin's target rail and position, then press Enter or Stitch seam to lock it into the pattern.</li>
+                <li><strong>Watch the spool.</strong> The countdown runs during an active study. Stitch every assigned seam before the spool reaches zero.</li>
+                <li><strong>Watch the solar penumbra.</strong> Read the rail warnings and sweep direction; a shadow strike drains time and briefly restricts movement.</li>
+              </ol>
+              <button class="menu-back-button" type="button" data-menu-back>Back to menu</button>
+            </section>
+
+            <section class="menu-panel" id="menu-panel-sound" aria-labelledby="menu-sound-title" hidden>
+              <div class="menu-panel-heading">
+                <span class="menu-kicker">Audio mix</span>
+                <h3 id="menu-sound-title" tabindex="-1">Sound Settings</h3>
+              </div>
+              <div class="menu-sound-controls" role="group" aria-label="Menu sound settings">
+                <button class="button button-quiet" id="menu-audio-mute-button" type="button" aria-label="Mute sound effects" aria-pressed="false">Sound on</button>
+                <label for="menu-audio-volume">Effects volume</label>
+                <input id="menu-audio-volume" type="range" min="0" max="1" step="0.01" value="0.65" aria-label="Sound effects volume">
+                <output id="menu-audio-volume-value" for="menu-audio-volume">65%</output>
+              </div>
+              <p class="menu-panel-copy">All observatory effects are synthesized locally with the Web Audio API.</p>
+              <button class="menu-back-button" type="button" data-menu-back>Back to menu</button>
+            </section>
+
+            <section class="menu-panel" id="menu-panel-credits" aria-labelledby="menu-credits-title" hidden>
+              <div class="menu-panel-heading">
+                <span class="menu-kicker">Observatory record</span>
+                <h3 id="menu-credits-title" tabindex="-1">Credits</h3>
+              </div>
+              <p class="menu-panel-copy">An original, self-contained Canvas game with procedural observatory artwork and synthesized sound. Built with HTML, CSS, vanilla JavaScript, and the Web Audio API—no external libraries or audio assets.</p>
+              <button class="menu-back-button" type="button" data-menu-back>Back to menu</button>
+            </section>
+          </div>
+
+          <p class="menu-footer-note">A quiet study of light, shadow, charge, and craft.</p>
+        </div>
+      </section>
     </main>
   </body>
 </html>

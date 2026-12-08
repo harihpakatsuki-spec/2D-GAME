@@ -3,6 +3,16 @@
 const canvas = document.querySelector("#game-canvas");
 const context = canvas.getContext("2d");
 const canvasWrapElement = document.querySelector(".canvas-wrap");
+const gameInterfaceElement = document.querySelector("#game-interface");
+const mainMenuElement = document.querySelector("#main-menu");
+const menuPlayButton = document.querySelector("#menu-play-button");
+const menuSelectedLevelElement = document.querySelector("#menu-selected-level");
+const menuPanelsElement = document.querySelector("#menu-panels");
+const menuPanelButtons = [...document.querySelectorAll("[data-menu-panel]")];
+const menuPanels = [...document.querySelectorAll(".menu-panel")];
+const menuLevelButtons = [...document.querySelectorAll("[data-menu-level]")];
+const menuBackButtons = [...document.querySelectorAll("[data-menu-back]")];
+const openMainMenuButton = document.querySelector("#open-main-menu-button");
 const scoreElement = document.querySelector("#score");
 const levelNumberElement = document.querySelector("#level-number");
 const levelNameElement = document.querySelector("#level-name");
@@ -34,6 +44,12 @@ const stitchButton = document.querySelector("#stitch-button");
 const audioMuteButton = document.querySelector("#audio-mute-button");
 const audioVolumeSlider = document.querySelector("#audio-volume");
 const audioVolumeValue = document.querySelector("#audio-volume-value");
+const menuAudioMuteButton = document.querySelector("#menu-audio-mute-button");
+const menuAudioVolumeSlider = document.querySelector("#menu-audio-volume");
+const menuAudioVolumeValue = document.querySelector("#menu-audio-volume-value");
+const audioMuteButtons = [audioMuteButton, menuAudioMuteButton];
+const audioVolumeSliders = [audioVolumeSlider, menuAudioVolumeSlider];
+const audioVolumeValues = [audioVolumeValue, menuAudioVolumeValue];
 const resultOverlayElement = document.querySelector("#result-overlay");
 const resultKickerElement = document.querySelector("#result-kicker");
 const resultTitleElement = document.querySelector("#result-title");
@@ -268,11 +284,18 @@ function updateParticles(deltaTime) {
 }
 
 function syncAudioControls() {
-  audioMuteButton.textContent = audioSettings.muted ? "Sound muted" : "Sound on";
-  audioMuteButton.setAttribute("aria-label", audioSettings.muted ? "Unmute sound effects" : "Mute sound effects");
-  audioMuteButton.setAttribute("aria-pressed", String(audioSettings.muted));
-  audioVolumeSlider.value = String(audioSettings.volume);
-  audioVolumeValue.textContent = `${Math.round(audioSettings.volume * 100)}%`;
+  audioMuteButtons.forEach((button) => {
+    button.textContent = audioSettings.muted ? "Sound muted" : "Sound on";
+    button.setAttribute("aria-label", audioSettings.muted ? "Unmute sound effects" : "Mute sound effects");
+    button.setAttribute("aria-pressed", String(audioSettings.muted));
+  });
+  audioVolumeSliders.forEach((slider) => {
+    slider.value = String(audioSettings.volume);
+  });
+  const volumeLabel = `${Math.round(audioSettings.volume * 100)}%`;
+  audioVolumeValues.forEach((value) => {
+    value.textContent = volumeLabel;
+  });
   if (masterAudioGain && gameAudioContext) {
     masterAudioGain.gain.setTargetAtTime(
       audioSettings.muted ? 0 : audioSettings.volume,
@@ -283,11 +306,15 @@ function syncAudioControls() {
 }
 
 function disableAudioControls() {
-  audioMuteButton.disabled = true;
-  audioVolumeSlider.disabled = true;
-  audioMuteButton.textContent = "Audio unavailable";
-  audioMuteButton.setAttribute("aria-label", "Audio unavailable");
-  audioMuteButton.title = "This browser does not support Web Audio.";
+  audioMuteButtons.forEach((button) => {
+    button.disabled = true;
+    button.textContent = "Audio unavailable";
+    button.setAttribute("aria-label", "Audio unavailable");
+    button.title = "This browser does not support Web Audio.";
+  });
+  audioVolumeSliders.forEach((slider) => {
+    slider.disabled = true;
+  });
 }
 
 function enableGameAudio() {
@@ -995,6 +1022,83 @@ function placeMotes(motes) {
   });
 }
 
+function updateMenuLevelSelection() {
+  const level = LEVELS[state.level - 1];
+  menuSelectedLevelElement.textContent = `Level ${formatLevelNumber(state.level)} · ${level.name}`;
+  menuLevelButtons.forEach((button) => {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.menuLevel) === state.level));
+  });
+  menuPlayButton.textContent = state.gameState === GAME_STATES.PAUSED
+    && isGameplayState(state.resumeGameState)
+    ? "Resume study"
+    : "Play";
+}
+
+function closeMenuPanels() {
+  menuPanels.forEach((panel) => {
+    panel.hidden = true;
+  });
+  menuPanelsElement.hidden = true;
+  menuPanelButtons.forEach((button) => {
+    button.setAttribute("aria-expanded", "false");
+  });
+}
+
+function toggleMenuPanel(panelName) {
+  const targetPanel = menuPanels.find((panel) => panel.id === `menu-panel-${panelName}`);
+  const targetButton = menuPanelButtons.find((button) => button.dataset.menuPanel === panelName);
+  if (!targetPanel || !targetButton) return;
+  if (!targetPanel.hidden) {
+    closeMenuPanels();
+    menuPlayButton.focus();
+    return;
+  }
+  closeMenuPanels();
+  targetPanel.hidden = false;
+  menuPanelsElement.hidden = false;
+  targetButton.setAttribute("aria-expanded", "true");
+  targetPanel.querySelector("h3").focus();
+}
+
+function showMainMenu() {
+  mainMenuElement.hidden = false;
+  gameInterfaceElement.inert = true;
+  gameInterfaceElement.setAttribute("aria-hidden", "true");
+  document.body.classList.add("main-menu-open");
+  closeMenuPanels();
+  updateMenuLevelSelection();
+  menuPlayButton.focus();
+}
+
+function hideMainMenu() {
+  if (mainMenuElement.hidden) return;
+  mainMenuElement.hidden = true;
+  gameInterfaceElement.inert = false;
+  gameInterfaceElement.setAttribute("aria-hidden", "false");
+  document.body.classList.remove("main-menu-open");
+  startButton.focus();
+}
+
+function openMainMenu() {
+  if (isGameplayActive()) {
+    pauseGame();
+  } else if (state.gameState !== GAME_STATES.MENU && state.gameState !== GAME_STATES.PAUSED) {
+    resetGame();
+  }
+  showMainMenu();
+}
+
+function selectMenuLevel(levelNumber) {
+  if (!Number.isInteger(levelNumber) || levelNumber < 1 || levelNumber > LEVELS.length) return;
+  if (state.level !== levelNumber) {
+    state.level = levelNumber;
+    resetGame();
+  }
+  closeMenuPanels();
+  updateMenuLevelSelection();
+  menuPlayButton.focus();
+}
+
 function startGame() {
   enableGameAudio();
   if (isGameplayActive()) {
@@ -1009,6 +1113,7 @@ function startGame() {
     setMessage(`Level ${formatLevelNumber(state.level)} resumed. Select or move a bobbin to continue.`);
     updatePenumbraNotice();
     startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
+    hideMainMenu();
     return;
   }
 
@@ -1052,6 +1157,7 @@ function startGame() {
       : `Split-lane challenge: four bobbins, ${getCurrentLevel().moveLimit} moves. Same charges cannot share a rail. ${getPenumbraHint()}`);
   startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
   draw();
+  hideMainMenu();
 }
 
 function pauseGame() {
@@ -2436,7 +2542,9 @@ function frame(timestamp) {
 }
 
 function handleKeyDown(event) {
-  if (event.target === audioMuteButton || event.target === audioVolumeSlider) return;
+  if (!mainMenuElement.hidden
+    || audioMuteButtons.includes(event.target)
+    || audioVolumeSliders.includes(event.target)) return;
   if (directions[event.code]) {
     event.preventDefault();
     if (!isGameplayActive()) return;
@@ -2465,6 +2573,33 @@ function handleKeyDown(event) {
 
 function handleKeyUp(event) {
   keysDown.delete(event.code);
+}
+
+function handleMainMenuKeyDown(event) {
+  if (mainMenuElement.hidden) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    if (!menuPanelsElement.hidden) {
+      closeMenuPanels();
+      menuPlayButton.focus();
+    } else if (state.gameState === GAME_STATES.PAUSED) {
+      startGame();
+    }
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const focusableItems = [...mainMenuElement.querySelectorAll("button:not(:disabled), input:not(:disabled)")]
+    .filter((element) => !element.closest("[hidden]"));
+  if (focusableItems.length === 0) return;
+  const firstItem = focusableItems[0];
+  const lastItem = focusableItems[focusableItems.length - 1];
+  if (event.shiftKey && (document.activeElement === firstItem || !mainMenuElement.contains(document.activeElement))) {
+    event.preventDefault();
+    lastItem.focus();
+  } else if (!event.shiftKey && (document.activeElement === lastItem || !mainMenuElement.contains(document.activeElement))) {
+    event.preventDefault();
+    firstItem.focus();
+  }
 }
 
 function bindDirectionButtons() {
@@ -2498,14 +2633,18 @@ function bindDirectionButtons() {
 }
 
 function bindAudioControls() {
-  audioMuteButton.addEventListener("click", () => {
-    if (!enableGameAudio()) return;
-    audioSettings.muted = !audioSettings.muted;
-    syncAudioControls();
+  audioMuteButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      if (!enableGameAudio()) return;
+      audioSettings.muted = !audioSettings.muted;
+      syncAudioControls();
+    });
   });
-  audioVolumeSlider.addEventListener("input", () => {
-    audioSettings.volume = clamp(Number(audioVolumeSlider.value), 0, 1);
-    syncAudioControls();
+  audioVolumeSliders.forEach((slider) => {
+    slider.addEventListener("input", () => {
+      audioSettings.volume = clamp(Number(slider.value), 0, 1);
+      syncAudioControls();
+    });
   });
   if (typeof (window.AudioContext || window.webkitAudioContext) !== "function") {
     disableAudioControls();
@@ -2514,6 +2653,23 @@ function bindAudioControls() {
   }
 }
 
+openMainMenuButton.addEventListener("click", openMainMenu);
+menuPlayButton.addEventListener("click", startGame);
+menuPanelButtons.forEach((button) => {
+  button.addEventListener("click", () => toggleMenuPanel(button.dataset.menuPanel));
+});
+menuLevelButtons.forEach((button) => {
+  button.addEventListener("click", () => selectMenuLevel(Number(button.dataset.menuLevel)));
+});
+menuBackButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const panel = button.closest(".menu-panel");
+    const panelName = panel.id.replace("menu-panel-", "");
+    closeMenuPanels();
+    const navButton = menuPanelButtons.find((item) => item.dataset.menuPanel === panelName);
+    if (navButton) navButton.focus();
+  });
+});
 startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
 stitchButton.addEventListener("click", stitchSelectedBobbin);
@@ -2525,6 +2681,7 @@ canvas.addEventListener("pointerdown", (event) => {
   selectBobbinAtPointer(event);
 });
 window.addEventListener("keydown", handleKeyDown);
+window.addEventListener("keydown", handleMainMenuKeyDown);
 window.addEventListener("keyup", handleKeyUp);
 window.addEventListener("blur", () => {
   clearGameplayInput();
@@ -2543,4 +2700,5 @@ updateSelectedBobbinHud();
 syncStateControls();
 updateTimerDisplay();
 resizeCanvas();
+showMainMenu();
 requestAnimationFrame(frame);
