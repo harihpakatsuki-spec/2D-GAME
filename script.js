@@ -13,7 +13,8 @@ const TARGET_COUNT = 5;
 const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
 const BOBBIN_RAILS = [1, 2];
-const BOBBIN_START_POSITIONS = [0.22, 0.5, 0.78];
+const BOBBIN_TRACK_POSITIONS = [0.16, 0.28, 0.4, 0.5, 0.6, 0.72, 0.84];
+const BOBBIN_START_POSITIONS = [0.28, 0.5, 0.72];
 const BOBBIN_CHARGE_COLORS = {
   positive: ["#f3c76d", "#e7ae54", "#ffe29a"],
   negative: ["#84ccff", "#b39bff", "#78e1d4"]
@@ -95,7 +96,9 @@ function createBobbins() {
         movementState: locked ? "locked" : "idle",
         locked,
         color: BOBBIN_CHARGE_COLORS[charge > 0 ? "positive" : "negative"][(railIndex + index) % 3],
-        speed: 0.12 + Math.random() * 0.08,
+        movementStartPosition: { rail, x: position },
+        movementProgress: 0,
+        movementDuration: 0,
         waitTime: 0.5 + Math.random() * 1.5
       };
       state.nextBobbinId += 1;
@@ -106,7 +109,9 @@ function createBobbins() {
 }
 
 function getRailY(rail) {
-  return state.height * (rail === 1 ? 0.43 : 0.68);
+  const topRailY = state.height * 0.43;
+  const bottomRailY = state.height * 0.68;
+  return topRailY + (rail - BOBBIN_RAILS[0]) * (bottomRailY - topRailY);
 }
 
 function getRailX(position) {
@@ -115,13 +120,75 @@ function getRailX(position) {
   return left + usableWidth * position.x;
 }
 
-function chooseBobbinTarget(bobbin) {
-  const candidates = [0.16, 0.28, 0.4, 0.6, 0.72, 0.84].filter(
-    (position) => Math.abs(position - bobbin.currentPosition.x) >= 0.14
+function isValidBobbinPosition(position) {
+  if (!position) return false;
+  const minimumX = BOBBIN_TRACK_POSITIONS[0];
+  const maximumX = BOBBIN_TRACK_POSITIONS[BOBBIN_TRACK_POSITIONS.length - 1];
+  return Number.isFinite(position.x)
+    && Number.isFinite(position.rail)
+    && position.x >= minimumX
+    && position.x <= maximumX
+    && position.rail >= BOBBIN_RAILS[0]
+    && position.rail <= BOBBIN_RAILS[BOBBIN_RAILS.length - 1];
+}
+
+function isValidBobbinTarget(bobbin, target) {
+  if (!bobbin
+    || !target
+    || bobbin.locked
+    || !BOBBIN_RAILS.includes(target.rail)
+    || !BOBBIN_TRACK_POSITIONS.includes(target.x)
+    || !isValidBobbinPosition(bobbin.currentPosition)) {
+    return false;
+  }
+  if (Math.abs(target.x - bobbin.currentPosition.x) < 0.0001
+    && Math.abs(target.rail - bobbin.currentPosition.rail) < 0.0001) {
+    return false;
+  }
+
+  return state.bobbins.every((other) => {
+    if (other === bobbin) return true;
+    const reservedPosition = other.movementState === "moving"
+      ? other.targetPosition
+      : other.currentPosition;
+    return reservedPosition.rail !== target.rail
+      || Math.abs(reservedPosition.x - target.x) >= 0.0001;
+  });
+}
+
+function requestBobbinMove(bobbin, target) {
+  if (!state.bobbins.includes(bobbin) || !isValidBobbinTarget(bobbin, target)) return false;
+
+  bobbin.movementStartPosition = { ...bobbin.currentPosition };
+  bobbin.targetPosition = { rail: target.rail, x: target.x };
+  bobbin.movementProgress = 0;
+  bobbin.movementDuration = Math.max(
+    0.55,
+    Math.abs(target.x - bobbin.currentPosition.x) / 0.35,
+    Math.abs(target.rail - bobbin.currentPosition.rail) * 0.9
   );
-  const targetX = candidates[Math.floor(Math.random() * candidates.length)];
-  bobbin.targetPosition = { rail: bobbin.currentPosition.rail, x: targetX };
   bobbin.movementState = "moving";
+  return true;
+}
+
+function chooseBobbinTarget(bobbin) {
+  const currentRail = Math.round(bobbin.currentPosition.rail);
+  const targets = BOBBIN_RAILS.flatMap((rail) => BOBBIN_TRACK_POSITIONS.map((x) => ({ rail, x })));
+  const verticalMoves = targets.filter((target) => target.rail !== currentRail);
+  const horizontalMoves = targets.filter((target) => target.rail === currentRail);
+  const preferred = Math.random() < 0.45 ? verticalMoves : horizontalMoves;
+  const alternatives = preferred === verticalMoves ? horizontalMoves : verticalMoves;
+  const validTargets = preferred.filter((target) => isValidBobbinTarget(bobbin, target));
+  const fallbackTargets = alternatives.filter((target) => isValidBobbinTarget(bobbin, target));
+  const candidates = validTargets.length ? validTargets : fallbackTargets;
+
+  if (!candidates.length) {
+    bobbin.waitTime = 0.5;
+    return;
+  }
+
+  const target = candidates[Math.floor(Math.random() * candidates.length)];
+  if (!requestBobbinMove(bobbin, target)) bobbin.waitTime = 0.5;
 }
 
 function updateBobbins(deltaTime) {
@@ -134,14 +201,33 @@ function updateBobbins(deltaTime) {
       return;
     }
 
-    const difference = bobbin.targetPosition.x - bobbin.currentPosition.x;
-    const step = bobbin.speed * deltaTime;
-    if (Math.abs(difference) <= step) {
-      bobbin.currentPosition.x = bobbin.targetPosition.x;
+    bobbin.movementProgress = Math.min(1, bobbin.movementProgress + deltaTime / bobbin.movementDuration);
+    const progress = bobbin.movementProgress;
+    const easedProgress = progress < 0.5
+      ? 4 * progress * progress * progress
+      : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+    const nextPosition = {
+      rail: bobbin.movementStartPosition.rail
+        + (bobbin.targetPosition.rail - bobbin.movementStartPosition.rail) * easedProgress,
+      x: bobbin.movementStartPosition.x
+        + (bobbin.targetPosition.x - bobbin.movementStartPosition.x) * easedProgress
+    };
+
+    if (!isValidBobbinPosition(nextPosition)) {
+      bobbin.targetPosition = { ...bobbin.currentPosition };
+      bobbin.movementStartPosition = { ...bobbin.currentPosition };
       bobbin.movementState = "idle";
+      bobbin.movementProgress = 0;
+      bobbin.waitTime = 0.5;
+      return;
+    }
+
+    bobbin.currentPosition = nextPosition;
+    if (progress >= 1) {
+      bobbin.currentPosition = { ...bobbin.targetPosition };
+      bobbin.movementState = "idle";
+      bobbin.movementProgress = 0;
       bobbin.waitTime = 0.7 + Math.random() * 1.4;
-    } else {
-      bobbin.currentPosition.x += Math.sign(difference) * step;
     }
   });
 }
