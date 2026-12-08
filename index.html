@@ -32,8 +32,12 @@
             <span class="hud-value" id="level-timer" aria-label="3 minutes remaining">03:00</span>
           </div>
           <div class="hud-item hud-location">
-            <span class="hud-label">Level 01</span>
-            <span class="hud-value">Tutorial room</span>
+            <span class="hud-label" id="level-number">Level 01</span>
+            <span class="hud-value" id="level-name">Tutorial room</span>
+          </div>
+          <div class="hud-item" id="move-budget-item" hidden>
+            <span class="hud-label">Moves left</span>
+            <span class="hud-value" id="move-budget" aria-label="Unlimited bobbin moves">—</span>
           </div>
           <div class="hud-item">
             <span class="hud-label">Completed seams</span>
@@ -95,7 +99,7 @@
           </section>
           <div class="penumbra-notice" id="penumbra-notice" aria-live="polite" hidden></div>
           <div class="canvas-caption" aria-hidden="true">
-            <span>FIELD NOTES <b>001</b></span>
+            <span>FIELD NOTES <b id="field-note-number">001</b></span>
             <span>UMBRA / PENUMBRA</span>
           </div>
         </div>
@@ -119,7 +123,7 @@
       </section>
 
       <footer class="page-note">
-        <span>Level 01: select a bobbin · arrow keys or direction pad to move</span>
+        <span id="level-guide">Level 01: select a bobbin · arrow keys or direction pad to move</span>
         <span class="note-separator" aria-hidden="true">✳</span>
         <span>Click or tap a bobbin to inspect it</span>
         <span class="note-separator" aria-hidden="true">✳</span>

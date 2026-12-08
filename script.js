@@ -4,6 +4,12 @@ const canvas = document.querySelector("#game-canvas");
 const context = canvas.getContext("2d");
 const canvasWrapElement = document.querySelector(".canvas-wrap");
 const scoreElement = document.querySelector("#score");
+const levelNumberElement = document.querySelector("#level-number");
+const levelNameElement = document.querySelector("#level-name");
+const levelGuideElement = document.querySelector("#level-guide");
+const fieldNoteNumberElement = document.querySelector("#field-note-number");
+const moveBudgetItemElement = document.querySelector("#move-budget-item");
+const moveBudgetElement = document.querySelector("#move-budget");
 const patternProgressElement = document.querySelector("#pattern-progress");
 const levelTimerElement = document.querySelector("#level-timer");
 const penumbraNoticeElement = document.querySelector("#penumbra-notice");
@@ -32,7 +38,6 @@ const nextLevelButton = document.querySelector("#next-level-button");
 const resultRestartButton = document.querySelector("#result-restart-button");
 
 const TARGET_COUNT = 5;
-const LEVEL_DURATION = 180;
 const PENUMBRA_POST_TUTORIAL_GRACE = 12;
 const PENUMBRA_CYCLE_DURATION = 18;
 const PENUMBRA_WARNING_DURATION = 3;
@@ -43,9 +48,35 @@ const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
 const BOBBIN_RAILS = [1, 2];
 const BOBBIN_TRACK_POSITIONS = [0.16, 0.28, 0.4, 0.5, 0.6, 0.72, 0.84];
-const BOBBIN_LAYOUT = [
-  { rail: 1, x: 0.28, charge: 1, locked: false, targetRail: 2, targetX: 0.4 },
-  { rail: 1, x: 0.72, charge: -1, locked: false, targetRail: 1, targetX: 0.4 }
+const LEVELS = [
+  {
+    name: "Tutorial room",
+    duration: 180,
+    moveLimit: null,
+    hazardDelay: PENUMBRA_POST_TUTORIAL_GRACE,
+    hazardAfterTutorial: true,
+    splitAt: null,
+    trackPositions: BOBBIN_TRACK_POSITIONS,
+    bobbins: [
+      { rail: 1, x: 0.28, charge: 1, targetRail: 2, targetX: 0.4 },
+      { rail: 1, x: 0.72, charge: -1, targetRail: 1, targetX: 0.4 }
+    ]
+  },
+  {
+    name: "Split-lane challenge",
+    duration: 75,
+    moveLimit: 10,
+    hazardDelay: 6,
+    hazardAfterTutorial: false,
+    splitAt: 0.5,
+    trackPositions: [0.16, 0.28, 0.4, 0.6, 0.72, 0.84],
+    bobbins: [
+      { rail: 1, x: 0.16, charge: 1, targetRail: 1, targetX: 0.4 },
+      { rail: 1, x: 0.84, charge: -1, targetRail: 1, targetX: 0.6 },
+      { rail: 2, x: 0.84, charge: 1, targetRail: 2, targetX: 0.6 },
+      { rail: 2, x: 0.16, charge: -1, targetRail: 2, targetX: 0.4 }
+    ]
+  }
 ];
 const BOBBIN_CHARGE_COLORS = {
   positive: ["#f3c76d", "#e7ae54", "#ffe29a"],
@@ -66,10 +97,12 @@ const state = {
   height: 0,
   pixelRatio: 1,
   lastFrame: 0,
+  level: 1,
   elapsed: 0,
   mode: "ready",
   score: 0,
-  remainingTime: LEVEL_DURATION,
+  remainingTime: LEVELS[0].duration,
+  movesUsed: 0,
   player: { x: 0, y: 0 },
   motes: [],
   stars: [],
@@ -158,18 +191,59 @@ function playPenumbraSound() {
   oscillator.stop(now + 0.32);
 }
 
+function getCurrentLevel() {
+  return LEVELS[state.level - 1];
+}
+
+function formatLevelNumber(level) {
+  return String(level).padStart(2, "0");
+}
+
+function updateLevelHud() {
+  const level = getCurrentLevel();
+  const levelNumber = formatLevelNumber(state.level);
+  levelNumberElement.textContent = `Level ${levelNumber}`;
+  levelNameElement.textContent = level.name;
+  levelGuideElement.textContent = state.level === 1
+    ? "Level 01: select a bobbin · arrow keys or direction pad to move"
+    : `Level 02: four bobbins · ${level.moveLimit} moves · respect the split gaps`;
+  fieldNoteNumberElement.textContent = String(state.level).padStart(3, "0");
+  canvas.setAttribute(
+    "aria-label",
+    state.level === 1
+      ? "Level 1 bobbin tutorial. Select a bobbin, move it to its glowing seam target, and press Enter to stitch."
+      : `Level 2 split-lane challenge. Align and stitch four bobbins within ${level.moveLimit} moves while avoiding the penumbra.`
+  );
+  moveBudgetItemElement.hidden = level.moveLimit === null;
+  updateMoveBudgetDisplay();
+}
+
+function updateMoveBudgetDisplay() {
+  const moveLimit = getCurrentLevel().moveLimit;
+  const movesRemaining = moveLimit === null ? null : Math.max(0, moveLimit - state.movesUsed);
+  moveBudgetElement.textContent = movesRemaining === null ? "—" : String(movesRemaining);
+  moveBudgetElement.classList.toggle("is-low", movesRemaining !== null && movesRemaining <= 3);
+  moveBudgetElement.setAttribute(
+    "aria-label",
+    movesRemaining === null
+      ? "Unlimited bobbin moves"
+      : `${movesRemaining} moves remaining`
+  );
+}
+
 function createBobbins() {
-  return BOBBIN_LAYOUT.map((layout, index) => {
+  return getCurrentLevel().bobbins.map((layout, index) => {
     const chargeType = layout.charge > 0 ? "positive" : "negative";
+    const locked = Boolean(layout.locked);
     const bobbin = {
       id: `bobbin-${String(state.nextBobbinId).padStart(3, "0")}`,
       charge: layout.charge,
       currentPosition: { rail: layout.rail, x: layout.x },
       targetPosition: { rail: layout.rail, x: layout.x },
       assignedTarget: { rail: layout.targetRail, x: layout.targetX },
-      movementState: layout.locked ? "locked" : "idle",
-      locked: layout.locked,
-      stitched: layout.locked
+      movementState: locked ? "locked" : "idle",
+      locked,
+      stitched: locked
         && layout.rail === layout.targetRail
         && layout.x === layout.targetX,
       color: BOBBIN_CHARGE_COLORS[chargeType][index % 3],
@@ -201,9 +275,14 @@ function getRailX(position) {
 
 function getPenumbraState() {
   if (state.mode !== "playing" && state.mode !== "paused") return null;
-  if (state.tutorialCompletedAt === null) return null;
+  const level = getCurrentLevel();
+  let onset = level.hazardDelay;
+  if (level.hazardAfterTutorial) {
+    if (state.tutorialCompletedAt === null) return null;
+    onset += state.tutorialCompletedAt;
+  }
 
-  const elapsedSinceOnset = state.elapsed - state.tutorialCompletedAt - PENUMBRA_POST_TUTORIAL_GRACE;
+  const elapsedSinceOnset = state.elapsed - onset;
   if (elapsedSinceOnset < 0) return null;
   const cycle = Math.floor(elapsedSinceOnset / PENUMBRA_CYCLE_DURATION);
   const cycleTime = elapsedSinceOnset % PENUMBRA_CYCLE_DURATION;
@@ -297,8 +376,14 @@ function validateBobbinTarget(bobbin, target) {
   if (bobbin.movementState === "moving") return "already-moving";
   if (bobbin.penumbraLockTime > 0) return "penumbra-lock";
   if (!target || !Number.isFinite(target.rail) || !BOBBIN_RAILS.includes(target.rail)) return "invalid-rail";
-  if (!Number.isFinite(target.x) || !BOBBIN_TRACK_POSITIONS.includes(target.x)) return "invalid-position";
+  if (!Number.isFinite(target.x) || !getCurrentLevel().trackPositions.includes(target.x)) return "invalid-position";
   if (!isValidBobbinPosition(bobbin.currentPosition)) return "invalid-current-position";
+  const splitAt = getCurrentLevel().splitAt;
+  if (splitAt !== null
+    && ((bobbin.currentPosition.x < splitAt && target.x > splitAt)
+      || (bobbin.currentPosition.x > splitAt && target.x < splitAt))) {
+    return "split-gap";
+  }
   if (Math.abs(target.x - bobbin.currentPosition.x) < 0.0001
     && Math.abs(target.rail - bobbin.currentPosition.rail) < 0.0001) {
     return "same-position";
@@ -344,6 +429,8 @@ function showRailFeedback(bobbin, target, reason) {
     message = `Movement blocked: that position on Rail 0${rail} is occupied.`;
   } else if (reason === "solar-penumbra") {
     message = `Dangerous position on Rail 0${rail}: the solar penumbra is crossing. Wait or choose another slot.`;
+  } else if (reason === "split-gap") {
+    message = `Split-lane gap: Bobbin ${bobbin.id.slice(-3)} cannot cross the central break.`;
   } else if (reason === "penumbra-lock") {
     message = `Bobbin ${bobbin.id.slice(-3)} is still recovering from penumbra contact.`;
   } else if (reason === "already-moving") {
@@ -361,6 +448,12 @@ function requestBobbinMove(bobbin, target) {
     return false;
   }
 
+  const moveLimit = getCurrentLevel().moveLimit;
+  if (moveLimit !== null && state.movesUsed >= moveLimit) {
+    setMessage(`Level ${formatLevelNumber(state.level)} movement limit reached. Reset the challenge to try another route.`);
+    return false;
+  }
+
   bobbin.movementStartPosition = { ...bobbin.currentPosition };
   bobbin.targetPosition = { rail: target.rail, x: target.x };
   bobbin.movementProgress = 0;
@@ -370,8 +463,12 @@ function requestBobbinMove(bobbin, target) {
     Math.abs(target.rail - bobbin.currentPosition.rail) * 0.9
   );
   bobbin.movementState = "moving";
+  state.movesUsed += 1;
+  updateMoveBudgetDisplay();
   const complete = updatePatternProgress();
-  if (!complete && statusElement.textContent === "Pattern complete") setStatus("Tutorial", true);
+  if (!complete && statusElement.textContent === "Pattern complete") {
+    setStatus(state.level === 1 ? "Tutorial" : "Challenge", true);
+  }
   return true;
 }
 
@@ -491,8 +588,8 @@ function startGame() {
   }
   if (state.mode === "paused") {
     state.mode = "playing";
-    setStatus("Tutorial", true);
-    setMessage("Tutorial resumed. Select or move a bobbin to continue the seam lesson.");
+    setStatus(state.level === 1 ? "Tutorial" : "Challenge", true);
+    setMessage(`Level ${formatLevelNumber(state.level)} resumed. Select or move a bobbin to continue.`);
     updatePenumbraNotice();
     startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
     return;
@@ -505,10 +602,12 @@ function startGame() {
   state.score = 0;
   state.elapsed = 0;
   state.victoryElapsed = 0;
+  state.movesUsed = 0;
   state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
-  state.remainingTime = LEVEL_DURATION;
+  state.remainingTime = getCurrentLevel().duration;
   updateTimerDisplay();
+  updateLevelHud();
   updatePenumbraNotice();
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
@@ -522,11 +621,13 @@ function startGame() {
   updateSelectedBobbinHud();
   placeMotes(state.motes);
   updateScore();
-  setStatus("Tutorial", true);
+  setStatus(state.level === 1 ? "Tutorial" : "Challenge", true);
   const selectedBobbin = state.bobbins.find((bobbin) => bobbin.id === state.selectedBobbinId);
   setMessage(selectedBobbin
-    ? `Tutorial: move Bobbin ${selectedBobbin.id.slice(-3)} to ${formatBobbinPosition(selectedBobbin.assignedTarget)} with the arrow keys or direction pad.`
-    : "Level 01 tutorial: select either bobbin to inspect its charge and seam target.");
+    ? `Level ${formatLevelNumber(state.level)}: move Bobbin ${selectedBobbin.id.slice(-3)} to ${formatBobbinPosition(selectedBobbin.assignedTarget)} with the arrow keys or direction pad.`
+    : state.level === 1
+      ? "Level 01 tutorial: select either bobbin to inspect its charge and seam target."
+      : `Split-lane challenge: four bobbins, ${getCurrentLevel().moveLimit} moves. Same charges cannot share a lane; watch for the penumbra.`);
   startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
   draw();
 }
@@ -535,7 +636,7 @@ function pauseGame() {
   if (state.mode !== "playing") return;
   state.mode = "paused";
   setStatus("Paused", false);
-  setMessage("Tutorial paused. The spool and bobbins are safe.");
+  setMessage("Study paused. The spool and bobbins are safe.");
   startButton.innerHTML = 'Resume study <span aria-hidden="true">↗</span>';
 }
 
@@ -546,10 +647,12 @@ function resetGame() {
   state.score = 0;
   state.elapsed = 0;
   state.victoryElapsed = 0;
+  state.movesUsed = 0;
   state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
-  state.remainingTime = LEVEL_DURATION;
+  state.remainingTime = getCurrentLevel().duration;
   updateTimerDisplay();
+  updateLevelHud();
   updatePenumbraNotice();
   state.motes = [];
   state.selectedBobbinId = null;
@@ -563,7 +666,9 @@ function resetGame() {
   heldDirections.clear();
   updateScore();
   setStatus("Ready", false);
-  setMessage("Level 01 tutorial: select either bobbin to inspect its charge and seam target.");
+  setMessage(state.level === 1
+    ? "Level 01 tutorial: select either bobbin to inspect its charge and seam target."
+    : `Level 02 split-lane challenge: ${getCurrentLevel().moveLimit} moves to stitch four seams. Same-charge collisions still apply.`);
   startButton.innerHTML = 'Begin study <span aria-hidden="true">↗</span>';
   draw();
 }
@@ -599,13 +704,14 @@ function hideResultScreen() {
 function showResultScreen(result) {
   const isVictory = result === "victory";
   const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
+  const levelLabel = `Level ${formatLevelNumber(state.level)}`;
   resultOverlayElement.classList.toggle("is-victory", isVictory);
   resultOverlayElement.classList.toggle("is-failure", !isVictory);
-  resultKickerElement.textContent = isVictory ? "Level 01 · Observatory record" : "Level 01 · Study ended";
-  resultTitleElement.textContent = isVictory ? "Seam complete" : "Spool depleted";
+  resultKickerElement.textContent = isVictory ? `${levelLabel} · Observatory record` : `${levelLabel} · Study ended`;
+  resultTitleElement.textContent = isVictory ? `${levelLabel} complete` : "Spool depleted";
   resultMessageElement.textContent = isVictory
     ? "Every assigned seam was stitched before the spool ran out."
-    : "The spool emptied before every assigned seam was stitched. Reset and try again.";
+    : `The spool emptied before all ${getCurrentLevel().bobbins.length} assigned seams were stitched. Reset and try again.`;
   resultTimeElement.textContent = formatDuration(state.elapsed);
   resultSpoolElement.textContent = formatDuration(Math.ceil(state.remainingTime));
   resultSeamsElement.textContent = `${stitchedCount}/${state.bobbins.length}`;
@@ -627,7 +733,7 @@ function completeLevel() {
   keysDown.clear();
   heldDirections.clear();
   setStatus("Level complete", true);
-  setMessage("Every seam is stitched. Level 01 is complete.");
+  setMessage(`Every seam is stitched. Level ${formatLevelNumber(state.level)} is complete.`);
   startButton.textContent = "Level complete";
   startButton.disabled = true;
   showResultScreen("victory");
@@ -640,8 +746,15 @@ function formatDuration(seconds) {
   return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
 }
 
-function showNextLevelComingSoon() {
+function advanceToNextLevel() {
   if (state.mode !== "complete") return;
+  if (state.level < LEVELS.length) {
+    state.level += 1;
+    resetGame();
+    startGame();
+    startButton.focus();
+    return;
+  }
   nextLevelNoteElement.textContent = "More levels are coming soon.";
   nextLevelNoteElement.hidden = false;
 }
@@ -788,7 +901,8 @@ function selectBobbinAtPointer(event) {
   } else if (isAtAssignedTarget(bobbin.item)) {
     setMessage(`Bobbin ${bobbin.item.id.slice(-3)} is aligned. Press Enter or Stitch seam to lock it in place.`);
   } else {
-    setMessage(`Tutorial: move Bobbin ${bobbin.item.id.slice(-3)} to ${formatBobbinPosition(bobbin.item.assignedTarget)} using the arrow keys or direction pad.`);
+    const levelType = state.level === 1 ? "Tutorial" : "Split-lane challenge";
+    setMessage(`${levelType}: move Bobbin ${bobbin.item.id.slice(-3)} to ${formatBobbinPosition(bobbin.item.assignedTarget)} using the arrow keys or direction pad.`);
   }
   updateSelectedBobbinHud();
   draw();
@@ -837,17 +951,18 @@ function moveSelectedBobbin(direction) {
   }
   let target;
   if (direction === "left" || direction === "right") {
-    const currentIndex = BOBBIN_TRACK_POSITIONS.findIndex(
+    const trackPositions = getCurrentLevel().trackPositions;
+    const currentIndex = trackPositions.findIndex(
       (position) => Math.abs(position - bobbin.currentPosition.x) < 0.0001
     );
     const nextIndex = currentIndex + (direction === "left" ? -1 : 1);
-    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= BOBBIN_TRACK_POSITIONS.length) {
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= trackPositions.length) {
       setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the horizontal rail boundary.`);
       return false;
     }
     target = {
       rail: Math.round(bobbin.currentPosition.rail),
-      x: BOBBIN_TRACK_POSITIONS[nextIndex]
+      x: trackPositions[nextIndex]
     };
   } else {
     const currentIndex = BOBBIN_RAILS.indexOf(Math.round(bobbin.currentPosition.rail));
@@ -1148,6 +1263,13 @@ function drawBobbinRail(y, index) {
   const { width, height } = state;
   const left = width * 0.115;
   const right = width * 0.885;
+  const splitAt = getCurrentLevel().splitAt;
+  const splitGap = splitAt === null
+    ? null
+    : [getRailX({ x: splitAt - 0.1 }), getRailX({ x: splitAt + 0.1 })];
+  const segments = splitGap
+    ? [[left, splitGap[0]], [splitGap[1], right]]
+    : [[left, right]];
   const railHeight = Math.max(3, height * 0.009);
   const glow = context.createLinearGradient(left, y, right, y);
   glow.addColorStop(0, "rgba(207, 179, 118, 0.24)");
@@ -1158,7 +1280,9 @@ function drawBobbinRail(y, index) {
   context.shadowColor = "rgba(221, 190, 126, 0.42)";
   context.shadowBlur = 12;
   context.fillStyle = glow;
-  context.fillRect(left, y - railHeight / 2, right - left, railHeight);
+  segments.forEach(([segmentStart, segmentEnd]) => {
+    context.fillRect(segmentStart, y - railHeight / 2, segmentEnd - segmentStart, railHeight);
+  });
   context.shadowBlur = 0;
 
   const metal = context.createLinearGradient(0, y - 5, 0, y + 5);
@@ -1167,9 +1291,12 @@ function drawBobbinRail(y, index) {
   metal.addColorStop(0.7, "#34394e");
   metal.addColorStop(1, "#d2b778");
   context.fillStyle = metal;
-  context.fillRect(left, y - 2, right - left, 4);
+  segments.forEach(([segmentStart, segmentEnd]) => {
+    context.fillRect(segmentStart, y - 2, segmentEnd - segmentStart, 4);
+  });
 
   for (let indexPost = 0; indexPost < 5; indexPost += 1) {
+    if (splitGap && indexPost === 2) continue;
     const postX = left + ((right - left) * indexPost) / 4;
     context.fillStyle = "#6d7182";
     context.fillRect(postX - 2, y - height * 0.035, 4, height * 0.07);
@@ -1179,10 +1306,22 @@ function drawBobbinRail(y, index) {
     context.fill();
   }
 
+  if (splitGap) {
+    splitGap.forEach((postX) => {
+      context.fillStyle = "#b69b63";
+      context.fillRect(postX - 2, y - height * 0.026, 4, height * 0.052);
+      context.fillStyle = "#ffe39b";
+      context.beginPath();
+      context.arc(postX, y, 3.5, 0, Math.PI * 2);
+      context.fill();
+    });
+  }
+
   context.fillStyle = "#c8a75e";
   context.font = "9px Consolas, monospace";
   context.textAlign = "left";
-  context.fillText(`BOBBIN RAIL 0${index}`, left + 6, y - 8);
+  const railLabel = state.level === 1 ? "BOBBIN RAIL" : "SPLIT LANE";
+  context.fillText(`${railLabel} 0${index}`, left + 6, y - 8);
   context.restore();
 }
 
@@ -1627,11 +1766,13 @@ function drawOverlay() {
     context.fillRect(0, 0, state.width, state.height);
     context.fillStyle = "#e9e3ff";
     context.font = "600 14px system-ui, sans-serif";
-    const heading = "LEVEL 01 · TUTORIAL";
+    const heading = `LEVEL ${formatLevelNumber(state.level)} · ${state.level === 1 ? "TUTORIAL" : "SPLIT-LANE CHALLENGE"}`;
     context.fillText(heading, state.width / 2, state.height * 0.2);
     context.fillStyle = "rgba(219, 216, 236, 0.65)";
     context.font = "11px system-ui, sans-serif";
-    const instruction = "Select a bobbin, follow its target, then stitch the seam";
+    const instruction = state.level === 1
+      ? "Select a bobbin, follow its target, then stitch the seam"
+      : `Four bobbins · split lanes · ${getCurrentLevel().moveLimit} moves`;
     context.fillText(instruction, state.width / 2, state.height * 0.2 + 19);
   } else if (state.mode === "paused") {
     context.fillStyle = "rgba(16, 18, 31, 0.38)";
@@ -1721,7 +1862,7 @@ function bindDirectionButtons() {
 startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
 stitchButton.addEventListener("click", stitchSelectedBobbin);
-nextLevelButton.addEventListener("click", showNextLevelComingSoon);
+nextLevelButton.addEventListener("click", advanceToNextLevel);
 resultRestartButton.addEventListener("click", restartLevel);
 canvas.addEventListener("pointerdown", (event) => {
   event.preventDefault();
@@ -1737,6 +1878,7 @@ window.addEventListener("blur", () => {
 window.addEventListener("resize", resizeCanvas);
 bindDirectionButtons();
 state.bobbins = createBobbins();
+updateLevelHud();
 updatePatternProgress();
 updateSelectedBobbinHud();
 updateTimerDisplay();
