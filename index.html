@@ -23,25 +23,43 @@
 
       <section class="game-panel" aria-label="Game">
         <div class="hud" aria-label="Game status">
-          <div class="hud-item">
-            <span class="hud-label">Bonus motes</span>
-            <span class="hud-value"><span id="score">0</span><span class="hud-divider">/</span><span id="goal">5</span></span>
+          <div class="hud-item hud-location">
+            <span class="hud-label" id="level-number">Level 01</span>
+            <span class="hud-value" id="level-name">Tutorial room</span>
           </div>
           <div class="hud-item hud-timer">
             <span class="hud-label">Spool remaining</span>
             <span class="hud-value" id="level-timer" aria-label="3 minutes remaining">03:00</span>
           </div>
-          <div class="hud-item hud-location">
-            <span class="hud-label" id="level-number">Level 01</span>
-            <span class="hud-value" id="level-name">Tutorial room</span>
+          <div class="hud-item">
+            <span class="hud-label">Completed seams</span>
+            <span class="hud-value" id="pattern-progress">0/2 stitched</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">Bobbins remaining</span>
+            <span class="hud-value" id="remaining-bobbins">2 / 2</span>
+          </div>
+          <div class="hud-item hud-objective">
+            <span class="hud-label">Objective · stitch all seams</span>
+            <span class="hud-value" id="objective-progress-text">0%</span>
+            <div class="objective-progress-track" id="objective-progress" role="progressbar" aria-label="Seam objective progress" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="0 of 2 seams stitched">
+              <span id="objective-progress-fill"></span>
+            </div>
+          </div>
+          <div class="hud-item hud-hazard">
+            <span class="hud-label">Solar penumbra</span>
+            <span class="hazard-indicator is-safe" id="hazard-indicator">
+              <span class="hazard-indicator-dot" aria-hidden="true"></span>
+              <span id="hazard-status" aria-live="polite" aria-atomic="true">Clear</span>
+            </span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">Bonus motes</span>
+            <span class="hud-value"><span id="score">0</span><span class="hud-divider">/</span><span id="goal">5</span></span>
           </div>
           <div class="hud-item" id="move-budget-item" hidden>
             <span class="hud-label">Moves left</span>
             <span class="hud-value" id="move-budget" aria-label="Unlimited bobbin moves">—</span>
-          </div>
-          <div class="hud-item">
-            <span class="hud-label">Completed seams</span>
-            <span class="hud-value" id="pattern-progress">0/2 stitched</span>
           </div>
           <div class="hud-item hud-status">
             <span class="status-dot" id="status-dot"></span>

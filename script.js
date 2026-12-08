@@ -11,8 +11,14 @@ const fieldNoteNumberElement = document.querySelector("#field-note-number");
 const moveBudgetItemElement = document.querySelector("#move-budget-item");
 const moveBudgetElement = document.querySelector("#move-budget");
 const patternProgressElement = document.querySelector("#pattern-progress");
+const remainingBobbinsElement = document.querySelector("#remaining-bobbins");
+const objectiveProgressElement = document.querySelector("#objective-progress");
+const objectiveProgressFillElement = document.querySelector("#objective-progress-fill");
+const objectiveProgressTextElement = document.querySelector("#objective-progress-text");
 const levelTimerElement = document.querySelector("#level-timer");
 const penumbraNoticeElement = document.querySelector("#penumbra-notice");
+const hazardIndicatorElement = document.querySelector("#hazard-indicator");
+const hazardStatusElement = document.querySelector("#hazard-status");
 const selectionTitleElement = document.querySelector("#selection-title");
 const selectionStateElement = document.querySelector("#selection-state");
 const selectedIdElement = document.querySelector("#selected-id");
@@ -634,8 +640,44 @@ function isPenumbraPosition(position, hazards = getPenumbraHazards()) {
   });
 }
 
+function updateHazardIndicator(hazards) {
+  const railFeedback = state.railFeedback;
+  if ((isGameplayActive() || state.gameState === GAME_STATES.PAUSED)
+    && railFeedback
+    && railFeedback.reason === "penumbra-contact") {
+    hazardStatusElement.textContent = `Contact · R0${railFeedback.rail}`;
+    hazardIndicatorElement.classList.remove("is-safe", "is-warning", "is-active");
+    hazardIndicatorElement.classList.add("is-contact");
+    return;
+  }
+
+  const activeRails = hazards
+    .filter((hazard) => hazard.phase === "active")
+    .map((hazard) => `R0${hazard.rail}`);
+  const warningRails = hazards
+    .filter((hazard) => hazard.phase === "warning")
+    .map((hazard) => `R0${hazard.rail}`);
+  let label = "Clear";
+  let tone = "safe";
+  if (activeRails.length && warningRails.length) {
+    label = `${activeRails.join("+")} sweep · ${warningRails.join("+")} warning`;
+    tone = "active";
+  } else if (activeRails.length) {
+    label = `${activeRails.join("+")} crossing`;
+    tone = "active";
+  } else if (warningRails.length) {
+    label = `${warningRails.join("+")} warning`;
+    tone = "warning";
+  }
+
+  if (hazardStatusElement.textContent !== label) hazardStatusElement.textContent = label;
+  hazardIndicatorElement.classList.remove("is-contact", "is-warning", "is-active", "is-safe");
+  hazardIndicatorElement.classList.add(`is-${tone}`);
+}
+
 function updatePenumbraNotice() {
   const hazards = getPenumbraHazards();
+  updateHazardIndicator(hazards);
   if (hazards.length === 0) {
     if (!penumbraNoticeElement.hidden) {
       penumbraNoticeElement.hidden = true;
@@ -668,7 +710,7 @@ function updatePenumbraNotice() {
     const notices = hazards.map((hazard) => hazard.phase === "warning"
       ? `RAIL 0${hazard.rail} · ${hazard.zoneCount > 1 ? "TWO-ZONE WARNING" : "WARNING"} · ${hazard.warningDuration}S`
       : `RAIL 0${hazard.rail} · ${hazard.zoneCount > 1 ? "DUAL SWEEP" : "CROSSING"}`);
-    setMessage(descriptions.join(" "));
+    setMessage(descriptions.join(" "), hazards.some((hazard) => hazard.phase === "active") ? "hazard" : "warning");
     penumbraNoticeElement.textContent = notices.join("  ·  ");
     penumbraNoticeElement.classList.toggle(
       "is-active",
@@ -772,7 +814,12 @@ function showRailFeedback(bobbin, target, reason) {
   }
 
   state.railFeedback = { rail, x: targetX, reason, timeRemaining: 3 };
-  setMessage(message);
+  const tone = reason === "charge-conflict"
+    ? "danger"
+    : ["solar-penumbra", "penumbra-lock"].includes(reason)
+      ? "hazard"
+      : "warning";
+  setMessage(message, tone);
 }
 
 function requestBobbinMove(bobbin, target) {
@@ -846,7 +893,8 @@ function registerPenumbraContact(bobbin, hazard) {
   };
   const recovery = wasMoving ? " It recoiled to its last safe stop." : "";
   setMessage(
-    `Penumbra contact: Bobbin ${bobbin.id.slice(-3)} hit Rail 0${hazard.rail}.${recovery} Movement locked for ${PENUMBRA_STUN_DURATION.toFixed(1)} seconds.`
+    `Penumbra contact: Bobbin ${bobbin.id.slice(-3)} hit Rail 0${hazard.rail}.${recovery} Movement locked for ${PENUMBRA_STUN_DURATION.toFixed(1)} seconds.`,
+    "hazard"
   );
   playPenumbraSound("impact");
 }
@@ -887,7 +935,7 @@ function updateBobbins(deltaTime) {
         if (complete) {
           completeLevel();
         } else {
-          setMessage(`Seam ${stitchedCount}/${state.bobbins.length} stitched. Select the other bobbin and follow its target in the HUD.`);
+          setMessage(`Seam ${stitchedCount}/${state.bobbins.length} stitched. Select the other bobbin and follow its target in the HUD.`, "success");
         }
       }
       return;
@@ -1057,7 +1105,7 @@ function endLevel() {
   updateTimerDisplay();
   updatePenumbraNotice();
   setStatus("Spool empty", false);
-  setMessage("The spool is depleted. Restart the level to try again.");
+  setMessage("The spool is depleted. Restart the level to try again.", "danger");
   startButton.textContent = "Spool depleted";
   startButton.disabled = true;
   updateSelectedBobbinHud();
@@ -1132,7 +1180,7 @@ function completeLevel() {
   state.penumbraEventKey = "";
   updatePenumbraNotice();
   setStatus(nextState === GAME_STATES.FINAL_VICTORY ? "Final victory" : "Level complete", true);
-  setMessage(`Every seam is stitched. Level ${formatLevelNumber(state.level)} is complete.`);
+  setMessage(`Every seam is stitched. Level ${formatLevelNumber(state.level)} is complete.`, "success");
   startButton.textContent = nextState === GAME_STATES.FINAL_VICTORY ? "Final victory" : "Level complete";
   startButton.disabled = true;
   showResultScreen();
@@ -1206,7 +1254,16 @@ function isAtAssignedTarget(bobbin) {
 
 function updatePatternProgress() {
   const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
-  patternProgressElement.textContent = `${stitchedCount}/${state.bobbins.length} stitched`;
+  const totalCount = state.bobbins.length;
+  const remainingCount = totalCount - stitchedCount;
+  const progress = totalCount ? stitchedCount / totalCount : 0;
+  patternProgressElement.textContent = `${stitchedCount}/${totalCount} stitched`;
+  remainingBobbinsElement.textContent = `${remainingCount} / ${totalCount}`;
+  objectiveProgressTextElement.textContent = `${Math.round(progress * 100)}%`;
+  objectiveProgressFillElement.style.width = `${progress * 100}%`;
+  objectiveProgressElement.setAttribute("aria-valuemax", String(totalCount));
+  objectiveProgressElement.setAttribute("aria-valuenow", String(stitchedCount));
+  objectiveProgressElement.setAttribute("aria-valuetext", `${stitchedCount} of ${totalCount} seams stitched`);
   state.patternComplete = state.bobbins.length > 0 && stitchedCount === state.bobbins.length;
   if (state.patternComplete && state.gameState === GAME_STATES.TUTORIAL && state.tutorialCompletedAt === null) {
     state.tutorialCompletedAt = state.elapsed;
@@ -1361,7 +1418,7 @@ function moveSelectedBobbin(direction) {
     );
     const nextIndex = currentIndex + (direction === "left" ? -1 : 1);
     if (currentIndex < 0 || nextIndex < 0 || nextIndex >= trackPositions.length) {
-      setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the horizontal rail boundary.`);
+      setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the horizontal rail boundary.`, "warning");
       return false;
     }
     target = {
@@ -1372,7 +1429,7 @@ function moveSelectedBobbin(direction) {
     const currentIndex = BOBBIN_RAILS.indexOf(Math.round(bobbin.currentPosition.rail));
     const nextIndex = currentIndex + (direction === "up" ? -1 : 1);
     if (currentIndex < 0 || nextIndex < 0 || nextIndex >= BOBBIN_RAILS.length) {
-      setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the vertical rail boundary.`);
+      setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the vertical rail boundary.`, "warning");
       return false;
     }
     target = {
@@ -1447,8 +1504,9 @@ function setStatus(label, isActive) {
   statusDot.classList.toggle("is-live", isActive);
 }
 
-function setMessage(message) {
+function setMessage(message, tone = "neutral") {
   messageElement.textContent = message;
+  messageElement.dataset.tone = tone;
 }
 
 function clamp(value, min, max) {
