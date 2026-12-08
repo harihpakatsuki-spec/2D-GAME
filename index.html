@@ -32,8 +32,8 @@
             <span class="hud-value">Noctilucent field</span>
           </div>
           <div class="hud-item">
-            <span class="hud-label">Seam pattern</span>
-            <span class="hud-value" id="pattern-progress">0/0 aligned</span>
+            <span class="hud-label">Completed seams</span>
+            <span class="hud-value" id="pattern-progress">0/0 stitched</span>
           </div>
           <div class="hud-item hud-status">
             <span class="status-dot" id="status-dot"></span>
@@ -88,6 +88,7 @@
             </div>
             <div class="game-actions">
               <button class="button button-quiet" id="reset-button" type="button">Reset</button>
+              <button class="button button-quiet button-stitch" id="stitch-button" type="button" disabled>Stitch seam</button>
               <button class="button button-primary" id="start-button" type="button">Begin study <span aria-hidden="true">↗</span></button>
             </div>
           </div>
@@ -99,7 +100,7 @@
         <span class="note-separator" aria-hidden="true">✳</span>
         <span>Click or tap a bobbin to inspect it</span>
         <span class="note-separator" aria-hidden="true">✳</span>
-        <span><kbd>Enter</kbd> align · <kbd>Esc</kbd> deselect</span>
+        <span><kbd>Enter</kbd> stitch · <kbd>Esc</kbd> deselect</span>
         <span class="note-separator" aria-hidden="true">✳</span>
         <span>Gather the wandering light</span>
       </footer>

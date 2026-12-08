@@ -15,6 +15,7 @@ const statusDot = document.querySelector("#status-dot");
 const messageElement = document.querySelector("#message");
 const startButton = document.querySelector("#start-button");
 const resetButton = document.querySelector("#reset-button");
+const stitchButton = document.querySelector("#stitch-button");
 
 const TARGET_COUNT = 5;
 const PLAYER_RADIUS = 13;
@@ -107,7 +108,7 @@ function createBobbins() {
       assignedTarget: { rail: layout.targetRail, x: layout.targetX },
       movementState: layout.locked ? "locked" : "idle",
       locked: layout.locked,
-      alignmentConfirmed: layout.locked
+      stitched: layout.locked
         && layout.rail === layout.targetRail
         && layout.x === layout.targetX,
       color: BOBBIN_CHARGE_COLORS[chargeType][index % 3],
@@ -115,7 +116,8 @@ function createBobbins() {
       movementProgress: 0,
       movementDuration: 0,
       confirmationTime: 0,
-      waitTime: 0.5 + Math.random() * 1.5
+      stitchAnimationTime: 0,
+      stitchAnimationDuration: 1.1
     };
     state.nextBobbinId += 1;
     return bobbin;
@@ -231,7 +233,6 @@ function requestBobbinMove(bobbin, target) {
     Math.abs(target.x - bobbin.currentPosition.x) / 0.35,
     Math.abs(target.rail - bobbin.currentPosition.rail) * 0.9
   );
-  bobbin.alignmentConfirmed = false;
   bobbin.movementState = "moving";
   const complete = updatePatternProgress();
   if (!complete && statusElement.textContent === "Pattern complete") setStatus("Exploring", true);
@@ -241,6 +242,20 @@ function requestBobbinMove(bobbin, target) {
 function updateBobbins(deltaTime) {
   state.bobbins.forEach((bobbin) => {
     bobbin.confirmationTime = Math.max(0, bobbin.confirmationTime - deltaTime);
+    if (bobbin.movementState === "stitching") {
+      bobbin.stitchAnimationTime = Math.max(0, bobbin.stitchAnimationTime - deltaTime);
+      if (bobbin.stitchAnimationTime === 0) {
+        bobbin.stitched = true;
+        bobbin.movementState = "locked";
+        bobbin.confirmationTime = 1.5;
+        const complete = updatePatternProgress();
+        setMessage(complete
+          ? "Seam pattern complete. Every bobbin is stitched and locked."
+          : `Bobbin ${bobbin.id.slice(-3)} stitched. ${patternProgressElement.textContent} complete.`);
+        if (complete) setStatus("Pattern complete", true);
+      }
+      return;
+    }
     if (bobbin.locked || bobbin.movementState !== "moving") return;
 
     bobbin.movementProgress = Math.min(1, bobbin.movementProgress + deltaTime / bobbin.movementDuration);
@@ -260,7 +275,6 @@ function updateBobbins(deltaTime) {
       bobbin.movementStartPosition = { ...bobbin.currentPosition };
       bobbin.movementState = "idle";
       bobbin.movementProgress = 0;
-      bobbin.waitTime = 0.5;
       return;
     }
 
@@ -268,10 +282,10 @@ function updateBobbins(deltaTime) {
     if (progress >= 1) {
       bobbin.currentPosition = { ...bobbin.targetPosition };
       bobbin.movementProgress = 0;
-      bobbin.movementState = isBobbinAligned(bobbin) ? "aligned" : "idle";
+      bobbin.movementState = isBobbinStitched(bobbin) ? "locked" : "idle";
       if (isAtAssignedTarget(bobbin)) {
-        bobbin.confirmationTime = 1.5;
-        setMessage(`Bobbin ${bobbin.id.slice(-3)} reached its seam mark. Press Enter to confirm alignment.`);
+        bobbin.confirmationTime = 0;
+        setMessage(`Bobbin ${bobbin.id.slice(-3)} reached its seam mark. Press Enter to stitch it.`);
       }
     }
   });
@@ -360,8 +374,8 @@ function updateScore() {
   scoreElement.textContent = String(state.score);
 }
 
-function isBobbinAligned(bobbin) {
-  return bobbin.alignmentConfirmed && isAtAssignedTarget(bobbin);
+function isBobbinStitched(bobbin) {
+  return bobbin.stitched && isAtAssignedTarget(bobbin);
 }
 
 function isAtAssignedTarget(bobbin) {
@@ -370,9 +384,9 @@ function isAtAssignedTarget(bobbin) {
 }
 
 function updatePatternProgress() {
-  const alignedCount = state.bobbins.filter(isBobbinAligned).length;
-  patternProgressElement.textContent = `${alignedCount}/${state.bobbins.length} aligned`;
-  state.patternComplete = state.bobbins.length > 0 && alignedCount === state.bobbins.length;
+  const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
+  patternProgressElement.textContent = `${stitchedCount}/${state.bobbins.length} stitched`;
+  state.patternComplete = state.bobbins.length > 0 && stitchedCount === state.bobbins.length;
   return state.patternComplete;
 }
 
@@ -397,28 +411,41 @@ function updateSelectedBobbinHud() {
     selectionStateElement.classList.remove("state-locked", "state-aligned");
     selectedCurrentElement.textContent = "—";
     selectedTargetElement.textContent = "—";
+    stitchButton.disabled = true;
+    stitchButton.textContent = "Stitch seam";
     return;
   }
 
   selectionTitleElement.textContent = `Bobbin ${bobbin.id}`;
-  const movementLabel = bobbin.locked
-    ? "Locked"
-    : isBobbinAligned(bobbin)
-      ? "Aligned"
+  const movementLabel = bobbin.movementState === "stitching"
+    ? "Stitching"
+    : isBobbinStitched(bobbin)
+      ? "Stitched"
+      : bobbin.locked
+        ? "Locked"
       : bobbin.movementState === "moving"
         ? "Moving"
         : isAtAssignedTarget(bobbin)
-          ? "At seam · Press Enter"
+          ? "At seam · Enter to stitch"
           : "Waiting";
-  selectionStateElement.textContent = `${movementLabel}${bobbin.locked && isBobbinAligned(bobbin) ? " · On target" : ""}`;
+  selectionStateElement.textContent = `${movementLabel}${bobbin.locked && isBobbinStitched(bobbin) ? " · Locked" : ""}`;
   selectionStateElement.classList.toggle("state-locked", bobbin.locked);
-  selectionStateElement.classList.toggle("state-aligned", isBobbinAligned(bobbin));
+  selectionStateElement.classList.toggle("state-aligned", isBobbinStitched(bobbin));
   selectedIdElement.textContent = bobbin.id;
   selectedChargeElement.textContent = bobbin.charge > 0 ? "+1 · Positive" : "−1 · Negative";
   selectedChargeElement.classList.toggle("charge-positive", bobbin.charge > 0);
   selectedChargeElement.classList.toggle("charge-negative", bobbin.charge < 0);
   selectedCurrentElement.textContent = formatBobbinPosition(bobbin.currentPosition);
   selectedTargetElement.textContent = formatBobbinPosition(bobbin.assignedTarget);
+  stitchButton.disabled = bobbin.locked
+    || bobbin.movementState === "moving"
+    || bobbin.movementState === "stitching"
+    || !isAtAssignedTarget(bobbin);
+  stitchButton.textContent = bobbin.movementState === "stitching"
+    ? "Stitching…"
+    : isBobbinStitched(bobbin)
+      ? "Seam stitched"
+      : "Stitch seam";
 }
 
 function selectBobbinAtPointer(event) {
@@ -464,6 +491,10 @@ function moveSelectedBobbin(direction) {
     setMessage("Begin a new study before moving bobbins.");
     return false;
   }
+  if (bobbin.movementState === "stitching") {
+    setMessage(`Bobbin ${bobbin.id.slice(-3)} is being stitched and cannot move.`);
+    return false;
+  }
   if (bobbin.locked) {
     showRailFeedback(bobbin, bobbin.assignedTarget, "locked");
     return false;
@@ -507,18 +538,22 @@ function moveSelectedBobbin(direction) {
   return true;
 }
 
-function confirmBobbinAlignment() {
+function stitchSelectedBobbin() {
   const bobbin = state.bobbins.find((item) => item.id === state.selectedBobbinId);
   if (!bobbin) {
-    setMessage("Select a bobbin before confirming seam alignment.");
+    setMessage("Select a bobbin before stitching a seam.");
     return false;
   }
-  if (bobbin.locked && isBobbinAligned(bobbin)) {
-    setMessage(`Bobbin ${bobbin.id.slice(-3)} is locked and already aligned.`);
-    return true;
+  if (bobbin.movementState === "stitching") {
+    setMessage(`Bobbin ${bobbin.id.slice(-3)} is already being stitched.`);
+    return false;
+  }
+  if (bobbin.locked) {
+    setMessage(`Bobbin ${bobbin.id.slice(-3)} is already stitched and locked.`);
+    return false;
   }
   if (bobbin.movementState === "moving") {
-    setMessage(`Wait for bobbin ${bobbin.id.slice(-3)} to stop before confirming alignment.`);
+    setMessage(`Wait for bobbin ${bobbin.id.slice(-3)} to stop before stitching.`);
     return false;
   }
   if (!isAtAssignedTarget(bobbin)) {
@@ -528,18 +563,16 @@ function confirmBobbinAlignment() {
       reason: "alignment-required",
       timeRemaining: 2
     };
-    setMessage(`Bobbin ${bobbin.id.slice(-3)} is not at its seam target. Move to ${formatBobbinPosition(bobbin.assignedTarget)}.`);
+    setMessage(`Bobbin ${bobbin.id.slice(-3)} is not at its seam target. Move to ${formatBobbinPosition(bobbin.assignedTarget)} before stitching.`);
     return false;
   }
 
-  bobbin.alignmentConfirmed = true;
-  bobbin.movementState = "aligned";
-  bobbin.confirmationTime = 1.5;
-  const complete = updatePatternProgress();
-  setMessage(complete
-    ? "Seam pattern complete. Every bobbin is aligned with its target."
-    : `Bobbin ${bobbin.id.slice(-3)} aligned. ${patternProgressElement.textContent} on target.`);
-  if (complete) setStatus("Pattern complete", true);
+  bobbin.locked = true;
+  bobbin.stitched = false;
+  bobbin.movementState = "stitching";
+  bobbin.stitchAnimationTime = bobbin.stitchAnimationDuration;
+  bobbin.confirmationTime = 0;
+  setMessage(`Stitching bobbin ${bobbin.id.slice(-3)} into the seam...`);
   updateSelectedBobbinHud();
   draw();
   return true;
@@ -807,7 +840,7 @@ function drawBobbin(bobbin) {
   const x = getRailX(bobbin.currentPosition);
   const y = getRailY(bobbin.currentPosition.rail);
   const isLocked = bobbin.locked;
-  const isAligned = isBobbinAligned(bobbin);
+  const isStitched = isBobbinStitched(bobbin);
   const isSelected = state.selectedBobbinId === bobbin.id;
 
   context.save();
@@ -836,8 +869,9 @@ function drawBobbin(bobbin) {
     context.stroke();
     context.globalAlpha = 1;
   }
+  if (bobbin.stitchAnimationTime > 0) drawStitchingEffect(bobbin);
   context.shadowColor = bobbin.color;
-  context.shadowBlur = isAligned ? 10 : 14;
+  context.shadowBlur = isStitched ? 10 : 14;
   context.fillStyle = bobbin.color;
   context.beginPath();
   context.ellipse(0, -9, 9, 4, 0, 0, Math.PI * 2);
@@ -877,7 +911,7 @@ function drawBobbin(bobbin) {
   context.font = "7px Consolas, monospace";
   context.textBaseline = "top";
   context.fillText(bobbin.id.slice(-3), 0, 15);
-  if (isAligned) {
+  if (isStitched) {
     context.fillStyle = "#a7e7ce";
     context.font = "bold 11px system-ui, sans-serif";
     context.textBaseline = "middle";
@@ -886,22 +920,64 @@ function drawBobbin(bobbin) {
   context.restore();
 }
 
+function drawStitchingEffect(bobbin) {
+  const progress = 1 - bobbin.stitchAnimationTime / bobbin.stitchAnimationDuration;
+  context.save();
+  context.strokeStyle = "#fff0a8";
+  context.fillStyle = "#fff0a8";
+  context.shadowColor = "#ffe17d";
+  context.shadowBlur = 9;
+  context.lineWidth = 1.5;
+
+  const stitchesToDraw = Math.ceil(progress * 8);
+  for (let index = 0; index < stitchesToDraw; index += 1) {
+    const angle = -Math.PI / 2 + (index / 8) * Math.PI * 2;
+    const x = Math.cos(angle) * 17;
+    const y = Math.sin(angle) * 17;
+    context.save();
+    context.translate(x, y);
+    context.rotate(angle);
+    context.beginPath();
+    context.moveTo(-2, -2);
+    context.lineTo(2, 2);
+    context.moveTo(-2, 2);
+    context.lineTo(2, -2);
+    context.stroke();
+    context.restore();
+  }
+
+  const needleAngle = -Math.PI / 2 + progress * Math.PI * 2;
+  context.save();
+  context.translate(Math.cos(needleAngle) * 17, Math.sin(needleAngle) * 17);
+  context.rotate(needleAngle);
+  context.beginPath();
+  context.moveTo(0, -4);
+  context.lineTo(3, 0);
+  context.lineTo(0, 4);
+  context.lineTo(-3, 0);
+  context.closePath();
+  context.fill();
+  context.restore();
+  context.restore();
+}
+
 function drawBobbinTargets() {
   state.bobbins.forEach((bobbin) => {
     const x = getRailX(bobbin.assignedTarget);
     const y = getRailY(bobbin.assignedTarget.rail);
-    const aligned = isBobbinAligned(bobbin);
+    const stitched = isBobbinStitched(bobbin);
     const atTarget = isAtAssignedTarget(bobbin);
-    const color = aligned ? "#a7e7ce" : atTarget ? "#ffe39b" : bobbin.color;
-    const pulse = aligned ? 1 : 1 + Math.sin(state.elapsed * 3 + bobbin.id.length) * 0.08;
+    const isStitching = bobbin.movementState === "stitching";
+    const color = stitched ? "#a7e7ce" : atTarget || isStitching ? "#ffe39b" : bobbin.color;
+    const pulse = stitched ? 1 : 1 + Math.sin(state.elapsed * 3 + bobbin.id.length) * 0.08;
 
     context.save();
-    context.globalAlpha = aligned ? 0.78 : 0.58;
+    context.globalAlpha = stitched ? 0.78 : 0.58;
     context.strokeStyle = color;
     context.fillStyle = color;
     context.lineWidth = 1.5;
     context.shadowColor = color;
-    context.shadowBlur = aligned ? 12 : 8;
+    context.shadowBlur = stitched ? 12 : 8;
     context.beginPath();
     context.arc(x, y, 13 * pulse, 0, Math.PI * 2);
     context.stroke();
@@ -915,7 +991,7 @@ function drawBobbinTargets() {
     context.stroke();
     context.font = "7px Consolas, monospace";
     context.textAlign = "center";
-    const markerLabel = aligned ? "ALIGNED" : atTarget ? "PRESS ENTER" : `SEAM ${bobbin.id.slice(-3)}`;
+    const markerLabel = stitched ? "STITCHED" : isStitching ? "STITCHING" : atTarget ? "PRESS ENTER" : `SEAM ${bobbin.id.slice(-3)}`;
     context.fillText(markerLabel, x, y - 19);
     context.restore();
   });
@@ -964,7 +1040,7 @@ function drawRailFeedback() {
   const label = feedback.reason === "charge-conflict"
     ? "CHARGE CONFLICT"
     : feedback.reason === "alignment-required"
-      ? "ALIGN AT SEAM"
+      ? "REACH SEAM TARGET"
       : "MOVE REJECTED";
   context.fillText(label, x, y - 22);
   context.restore();
@@ -1125,7 +1201,7 @@ function handleKeyDown(event) {
   }
   if (event.code === "Enter" && !event.repeat) {
     event.preventDefault();
-    confirmBobbinAlignment();
+    stitchSelectedBobbin();
   }
   if (event.code === "Escape" && !event.repeat) {
     event.preventDefault();
@@ -1167,6 +1243,7 @@ function bindDirectionButtons() {
 
 startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
+stitchButton.addEventListener("click", stitchSelectedBobbin);
 canvas.addEventListener("pointerdown", (event) => {
   event.preventDefault();
   selectBobbinAtPointer(event);
