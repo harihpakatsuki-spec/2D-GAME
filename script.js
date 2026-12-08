@@ -5,6 +5,7 @@ const context = canvas.getContext("2d");
 const scoreElement = document.querySelector("#score");
 const patternProgressElement = document.querySelector("#pattern-progress");
 const levelTimerElement = document.querySelector("#level-timer");
+const penumbraNoticeElement = document.querySelector("#penumbra-notice");
 const selectionTitleElement = document.querySelector("#selection-title");
 const selectionStateElement = document.querySelector("#selection-state");
 const selectedIdElement = document.querySelector("#selected-id");
@@ -20,6 +21,11 @@ const stitchButton = document.querySelector("#stitch-button");
 
 const TARGET_COUNT = 5;
 const LEVEL_DURATION = 90;
+const PENUMBRA_SAFE_PERIOD = 12;
+const PENUMBRA_CYCLE_DURATION = 18;
+const PENUMBRA_WARNING_DURATION = 3;
+const PENUMBRA_SWEEP_DURATION = 6;
+const PENUMBRA_BAND_WIDTH = 0.14;
 const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
 const BOBBIN_RAILS = [1, 2];
@@ -58,7 +64,8 @@ const state = {
   nextBobbinId: 1,
   railFeedback: null,
   patternComplete: false,
-  selectedBobbinId: null
+  selectedBobbinId: null,
+  penumbraEventKey: ""
 };
 
 function resizeCanvas() {
@@ -139,6 +146,71 @@ function getRailX(position) {
   return left + usableWidth * position.x;
 }
 
+function getPenumbraState() {
+  if (state.mode !== "playing" && state.mode !== "paused") return null;
+  if (state.elapsed < PENUMBRA_SAFE_PERIOD) return null;
+
+  const elapsedSinceOnset = state.elapsed - PENUMBRA_SAFE_PERIOD;
+  const cycle = Math.floor(elapsedSinceOnset / PENUMBRA_CYCLE_DURATION);
+  const cycleTime = elapsedSinceOnset % PENUMBRA_CYCLE_DURATION;
+  const rail = BOBBIN_RAILS[cycle % BOBBIN_RAILS.length];
+  if (cycleTime < PENUMBRA_WARNING_DURATION) {
+    return { cycle, rail, phase: "warning", progress: 0 };
+  }
+  if (cycleTime < PENUMBRA_WARNING_DURATION + PENUMBRA_SWEEP_DURATION) {
+    return {
+      cycle,
+      rail,
+      phase: "active",
+      progress: (cycleTime - PENUMBRA_WARNING_DURATION) / PENUMBRA_SWEEP_DURATION
+    };
+  }
+  return null;
+}
+
+function getPenumbraBand(hazard) {
+  const bandWidth = state.width * PENUMBRA_BAND_WIDTH;
+  const left = -bandWidth + (state.width + bandWidth) * hazard.progress;
+  return { left, right: left + bandWidth };
+}
+
+function isPenumbraPosition(position, hazard = getPenumbraState()) {
+  if (!hazard || hazard.phase !== "active" || !position) return false;
+  if (Math.abs(position.rail - hazard.rail) > 0.16) return false;
+  const x = getRailX(position);
+  const band = getPenumbraBand(hazard);
+  const edgeSkew = state.height * 0.035;
+  return x >= band.left - edgeSkew && x <= band.right + edgeSkew;
+}
+
+function updatePenumbraNotice() {
+  const hazard = getPenumbraState();
+  if (!hazard) {
+    if (!penumbraNoticeElement.hidden) {
+      penumbraNoticeElement.hidden = true;
+      penumbraNoticeElement.textContent = "";
+      penumbraNoticeElement.classList.remove("is-active");
+    }
+    state.penumbraEventKey = "";
+    return;
+  }
+
+  const railLabel = `RAIL 0${hazard.rail}`;
+  const notice = hazard.phase === "warning"
+    ? `SOLAR PENUMBRA APPROACHING · ${railLabel}`
+    : `PENUMBRA CROSSING · ${railLabel}`;
+  const eventKey = `${hazard.cycle}-${hazard.phase}`;
+  if (state.penumbraEventKey !== eventKey) {
+    state.penumbraEventKey = eventKey;
+    setMessage(hazard.phase === "warning"
+      ? `Solar penumbra approaching ${railLabel}. Move bobbins away from the amber warning band.`
+      : `Solar penumbra crossing ${railLabel}. Bobbin movement slows inside the shadow.`);
+    penumbraNoticeElement.textContent = notice;
+    penumbraNoticeElement.classList.toggle("is-active", hazard.phase === "active");
+    penumbraNoticeElement.hidden = false;
+  }
+}
+
 function isValidBobbinPosition(position) {
   if (!position) return false;
   const minimumX = BOBBIN_TRACK_POSITIONS[0];
@@ -187,6 +259,8 @@ function validateBobbinTarget(bobbin, target) {
       && Math.abs(position.x - target.x) < 0.0001));
   if (positionConflict) return "position-occupied";
 
+  if (isPenumbraPosition(target)) return "solar-penumbra";
+
   return null;
 }
 
@@ -213,6 +287,8 @@ function showRailFeedback(bobbin, target, reason) {
     message = `Movement blocked: Bobbin ${bobbin.id.slice(-3)} is locked.`;
   } else if (reason === "position-occupied") {
     message = `Movement blocked: that position on Rail 0${rail} is occupied.`;
+  } else if (reason === "solar-penumbra") {
+    message = `Dangerous position on Rail 0${rail}: the solar penumbra is crossing. Wait or choose another slot.`;
   } else if (reason === "already-moving") {
     message = `Movement blocked: Bobbin ${bobbin.id.slice(-3)} is already moving.`;
   }
@@ -261,7 +337,12 @@ function updateBobbins(deltaTime) {
     }
     if (bobbin.locked || bobbin.movementState !== "moving") return;
 
-    bobbin.movementProgress = Math.min(1, bobbin.movementProgress + deltaTime / bobbin.movementDuration);
+    const inPenumbra = isPenumbraPosition(bobbin.currentPosition);
+    const movementRate = inPenumbra ? 0.35 : 1;
+    bobbin.movementProgress = Math.min(
+      1,
+      bobbin.movementProgress + (deltaTime * movementRate) / bobbin.movementDuration
+    );
     const progress = bobbin.movementProgress;
     const easedProgress = progress < 0.5
       ? 4 * progress * progress * progress
@@ -311,6 +392,7 @@ function startGame() {
     state.mode = "playing";
     setStatus("Exploring", true);
     setMessage("The light is drifting. Follow its glimmer.");
+    updatePenumbraNotice();
     startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
     return;
   }
@@ -319,8 +401,10 @@ function startGame() {
   state.mode = "playing";
   state.score = 0;
   state.elapsed = 0;
+  state.penumbraEventKey = "";
   state.remainingTime = LEVEL_DURATION;
   updateTimerDisplay();
+  updatePenumbraNotice();
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   state.motes = createMotes(TARGET_COUNT);
@@ -334,7 +418,7 @@ function startGame() {
   placeMotes(state.motes);
   updateScore();
   setStatus("Exploring", true);
-  setMessage("The light is drifting. Follow its glimmer.");
+  setMessage("The penumbra is calm for 12 seconds. Watch for warning bands.");
   startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
   draw();
 }
@@ -351,8 +435,10 @@ function resetGame() {
   state.mode = "ready";
   state.score = 0;
   state.elapsed = 0;
+  state.penumbraEventKey = "";
   state.remainingTime = LEVEL_DURATION;
   updateTimerDisplay();
+  updatePenumbraNotice();
   state.motes = [];
   state.selectedBobbinId = null;
   state.bobbins = createBobbins();
@@ -372,6 +458,7 @@ function resetGame() {
 
 function finishGame() {
   state.mode = "complete";
+  updatePenumbraNotice();
   setStatus("Complete", true);
   setMessage("A beautiful catch. The observatory thanks you for your notes.");
   startButton.innerHTML = 'Study again <span aria-hidden="true">↗</span>';
@@ -381,6 +468,7 @@ function endLevel() {
   state.mode = "depleted";
   state.remainingTime = 0;
   updateTimerDisplay();
+  updatePenumbraNotice();
   keysDown.clear();
   heldDirections.clear();
   setStatus("Spool empty", false);
@@ -477,6 +565,7 @@ function updateSelectedBobbinHud() {
     || bobbin.locked
     || bobbin.movementState === "moving"
     || bobbin.movementState === "stitching"
+    || isPenumbraPosition(bobbin.currentPosition)
     || !isAtAssignedTarget(bobbin);
   stitchButton.textContent = bobbin.movementState === "stitching"
     ? "Stitching…"
@@ -601,6 +690,10 @@ function stitchSelectedBobbin() {
     setMessage(`Wait for bobbin ${bobbin.id.slice(-3)} to stop before stitching.`);
     return false;
   }
+  if (isPenumbraPosition(bobbin.currentPosition)) {
+    showRailFeedback(bobbin, bobbin.currentPosition, "solar-penumbra");
+    return false;
+  }
   if (!isAtAssignedTarget(bobbin)) {
     state.railFeedback = {
       rail: bobbin.assignedTarget.rail,
@@ -682,6 +775,7 @@ function update(deltaTime) {
     endLevel();
     return;
   }
+  updatePenumbraNotice();
   updateBobbins(deltaTime);
   movePlayer(deltaTime);
   collectMotes();
@@ -1075,12 +1169,13 @@ function drawRailFeedback() {
   const x = getRailX({ rail: feedback.rail, x: feedback.x });
   const y = getRailY(feedback.rail);
   const pulse = 1 + Math.sin(state.elapsed * 9) * 0.12;
+  const isPenumbra = feedback.reason === "solar-penumbra";
   context.save();
   context.globalAlpha = Math.min(1, feedback.timeRemaining / 0.35);
-  context.strokeStyle = "#ff7583";
-  context.fillStyle = "#ff9aa1";
+  context.strokeStyle = isPenumbra ? "#ffcf84" : "#ff7583";
+  context.fillStyle = isPenumbra ? "#ffe0a6" : "#ff9aa1";
   context.lineWidth = 2;
-  context.shadowColor = "#ff5268";
+  context.shadowColor = isPenumbra ? "#ffb84d" : "#ff5268";
   context.shadowBlur = 13;
   context.beginPath();
   context.arc(x, y, 15 * pulse, 0, Math.PI * 2);
@@ -1088,12 +1183,79 @@ function drawRailFeedback() {
   context.shadowBlur = 0;
   context.font = "bold 8px Consolas, monospace";
   context.textAlign = "center";
-  const label = feedback.reason === "charge-conflict"
-    ? "CHARGE CONFLICT"
-    : feedback.reason === "alignment-required"
-      ? "REACH SEAM TARGET"
-      : "MOVE REJECTED";
+  const label = isPenumbra
+    ? "PENUMBRA HAZARD"
+    : feedback.reason === "charge-conflict"
+      ? "CHARGE CONFLICT"
+      : feedback.reason === "alignment-required"
+        ? "REACH SEAM TARGET"
+        : "MOVE REJECTED";
   context.fillText(label, x, y - 22);
+  context.restore();
+}
+
+function drawPenumbraHazard() {
+  const hazard = getPenumbraState();
+  if (!hazard) return;
+
+  const { width, height } = state;
+  const railY = getRailY(hazard.rail);
+  const balconyY = hazard.rail === 1 ? height * 0.34 : height * 0.78;
+  context.save();
+
+  if (hazard.phase === "warning") {
+    const pulse = 0.5 + (Math.sin(state.elapsed * 7) + 1) * 0.18;
+    const warningTop = Math.min(railY, balconyY) - height * 0.014;
+    const warningHeight = Math.abs(railY - balconyY) + height * 0.028;
+    context.globalAlpha = pulse;
+    context.fillStyle = "rgba(255, 190, 101, 0.13)";
+    context.fillRect(0, warningTop, width, warningHeight);
+    context.strokeStyle = "rgba(255, 207, 132, 0.9)";
+    context.shadowColor = "#ffb84d";
+    context.shadowBlur = 10;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(width * 0.115, railY);
+    context.lineTo(width * 0.885, railY);
+    context.stroke();
+    context.shadowBlur = 0;
+    context.setLineDash([5, 6]);
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(0, balconyY);
+    context.lineTo(width, balconyY);
+    context.stroke();
+  } else {
+    const band = getPenumbraBand(hazard);
+    const top = hazard.rail === 1 ? height * 0.27 : height * 0.61;
+    const bottom = hazard.rail === 1 ? height * 0.47 : height * 0.84;
+    const skew = height * 0.035;
+    const shade = context.createLinearGradient(band.left, 0, band.right, 0);
+    shade.addColorStop(0, "rgba(23, 19, 51, 0.12)");
+    shade.addColorStop(0.28, "rgba(15, 17, 40, 0.67)");
+    shade.addColorStop(0.72, "rgba(19, 17, 43, 0.74)");
+    shade.addColorStop(1, "rgba(39, 31, 68, 0.1)");
+    context.fillStyle = shade;
+    context.beginPath();
+    context.moveTo(band.left + skew, top);
+    context.lineTo(band.right + skew, top);
+    context.lineTo(band.right - skew, bottom);
+    context.lineTo(band.left - skew, bottom);
+    context.closePath();
+    context.fill();
+
+    context.strokeStyle = "rgba(227, 197, 141, 0.55)";
+    context.shadowColor = "rgba(167, 146, 207, 0.85)";
+    context.shadowBlur = 12;
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.moveTo(band.left + skew, top);
+    context.lineTo(band.left - skew, bottom);
+    context.moveTo(band.right + skew, top);
+    context.lineTo(band.right - skew, bottom);
+    context.stroke();
+  }
+
   context.restore();
 }
 
@@ -1121,6 +1283,7 @@ function drawEnvironment() {
   drawBobbinAlignmentLines();
   drawBobbinTargets();
   drawBobbins();
+  drawPenumbraHazard();
 
   const floor = context.createLinearGradient(0, height * 0.82, 0, height);
   floor.addColorStop(0, "rgba(26, 31, 48, 0)");
