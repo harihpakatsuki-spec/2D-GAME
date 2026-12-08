@@ -69,6 +69,7 @@ const nextLevelNoteElement = document.querySelector("#next-level-note");
 const nextLevelButton = document.querySelector("#next-level-button");
 const resultRestartButton = document.querySelector("#result-restart-button");
 
+// Core game tuning, level definitions, and state.
 const TARGET_COUNT = 5;
 const PROGRESS_STORAGE_KEY = "umbra-penumbra-observatory-progress-v1";
 const SEAM_POINT_REWARD = 500;
@@ -200,6 +201,7 @@ const state = {
 let progress = createDefaultProgress();
 let progressStorageWarning = "";
 
+// Validate persisted records before using them for scores or level unlocks.
 function createDefaultProgress() {
   return {
     version: 1,
@@ -338,6 +340,7 @@ function saveProgress() {
   }
 }
 
+// State transitions, responsive canvas sizing, particles, and synthesized audio.
 function isGameplayActive() {
   return state.gameState === GAME_STATES.TUTORIAL
     || state.gameState === GAME_STATES.PLAYING;
@@ -644,6 +647,7 @@ function playFailureSound() {
   });
 }
 
+// Level setup, hazard scheduling, and bobbin movement validation.
 function getCurrentLevel() {
   return LEVELS[state.level - 1];
 }
@@ -1205,6 +1209,7 @@ function placeMotes(motes) {
   });
 }
 
+// Menu progression and scoring.
 function updateMenuLevelSelection() {
   const level = LEVELS[state.level - 1];
   menuSelectedLevelElement.textContent = `Level ${formatLevelNumber(state.level)} · ${level.name}`;
@@ -1303,6 +1308,7 @@ function resetStudyScoring() {
   updateStudyPoints();
 }
 
+// Main-menu panels and level lifecycle.
 function closeMenuPanels() {
   menuPanels.forEach((panel) => {
     panel.hidden = true;
@@ -1626,6 +1632,7 @@ function isGameplayState(gameState) {
   return gameState === GAME_STATES.TUTORIAL || gameState === GAME_STATES.PLAYING;
 }
 
+// HUD updates, bobbin selection, movement, and seam validation.
 function updateTimerDisplay() {
   const totalSeconds = Math.max(0, Math.ceil(state.remainingTime));
   const minutes = Math.floor(totalSeconds / 60);
@@ -1922,6 +1929,7 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+// Active-study simulation and bonus collection.
 function movePlayer(deltaTime) {
   if (!isGameplayActive()) return;
   let x = 0;
@@ -1995,6 +2003,7 @@ function update(deltaTime) {
   collectMotes();
 }
 
+// Procedural observatory artwork and animation.
 function drawStars() {
   state.stars.forEach((star) => {
     const shimmer = 0.32 + (Math.sin(state.animationTime * 1.2 + star.phase) + 1) * 0.18;
@@ -2830,6 +2839,7 @@ function draw() {
   updateSelectedBobbinHud();
 }
 
+// Delta-time animation loop and accessible input wiring.
 function frame(timestamp) {
   let remainingTime = state.lastFrame
     ? Math.max(0, Math.min((timestamp - state.lastFrame) / 1000, MAX_FRAME_DELTA))
