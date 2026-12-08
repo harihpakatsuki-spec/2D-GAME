@@ -24,20 +24,20 @@
       <section class="game-panel" aria-label="Game">
         <div class="hud" aria-label="Game status">
           <div class="hud-item">
-            <span class="hud-label">Starlight</span>
+            <span class="hud-label">Bonus motes</span>
             <span class="hud-value"><span id="score">0</span><span class="hud-divider">/</span><span id="goal">5</span></span>
           </div>
           <div class="hud-item hud-timer">
             <span class="hud-label">Spool remaining</span>
-            <span class="hud-value" id="level-timer" aria-label="1 minute 30 seconds remaining">01:30</span>
+            <span class="hud-value" id="level-timer" aria-label="3 minutes remaining">03:00</span>
           </div>
           <div class="hud-item hud-location">
-            <span class="hud-label">Observatory</span>
-            <span class="hud-value">Noctilucent field</span>
+            <span class="hud-label">Level 01</span>
+            <span class="hud-value">Tutorial room</span>
           </div>
           <div class="hud-item">
             <span class="hud-label">Completed seams</span>
-            <span class="hud-value" id="pattern-progress">0/0 stitched</span>
+            <span class="hud-value" id="pattern-progress">0/2 stitched</span>
           </div>
           <div class="hud-item hud-status">
             <span class="status-dot" id="status-dot"></span>
@@ -49,7 +49,7 @@
           <div class="selection-summary">
             <span class="selection-caption">Selected bobbin</span>
             <strong id="selection-title" aria-live="polite">No bobbin selected</strong>
-            <span class="selection-state" id="selection-state">Click or tap a bobbin to inspect it</span>
+            <span class="selection-state" id="selection-state">Select a bobbin to see its target seam</span>
           </div>
           <div class="selection-details">
             <div class="selection-detail">
@@ -72,7 +72,7 @@
         </div>
 
         <div class="canvas-wrap">
-          <canvas id="game-canvas" aria-label="Move the bobbin with the arrow keys or WASD to collect five starlight motes.">
+          <canvas id="game-canvas" aria-label="Level 1 bobbin tutorial. Select a bobbin, move it to its glowing seam target, and press Enter to stitch.">
             Your browser does not support HTML Canvas.
           </canvas>
           <div class="penumbra-notice" id="penumbra-notice" aria-live="polite" hidden></div>
@@ -83,9 +83,9 @@
         </div>
 
         <div class="game-footer">
-          <p class="message" id="message" role="status" aria-live="polite">The observatory is quiet. Ready when you are.</p>
+          <p class="message" id="message" role="status" aria-live="polite">Level 01 tutorial: select either bobbin to inspect its charge and seam target.</p>
           <div class="action-row">
-            <div class="move-controls" aria-label="Move the player or selected bobbin">
+            <div class="move-controls" aria-label="Move the selected bobbin">
               <button class="direction-button" type="button" data-direction="up" aria-label="Move up">↑</button>
               <button class="direction-button" type="button" data-direction="left" aria-label="Move left">←</button>
               <button class="direction-button" type="button" data-direction="down" aria-label="Move down">↓</button>
@@ -101,13 +101,13 @@
       </section>
 
       <footer class="page-note">
-        <span>Guide: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> · selected bobbin: arrow keys</span>
+        <span>Level 01: select a bobbin · arrow keys or direction pad to move</span>
         <span class="note-separator" aria-hidden="true">✳</span>
         <span>Click or tap a bobbin to inspect it</span>
         <span class="note-separator" aria-hidden="true">✳</span>
         <span><kbd>Enter</kbd> stitch · <kbd>Esc</kbd> deselect</span>
         <span class="note-separator" aria-hidden="true">✳</span>
-        <span>Gather the wandering light</span>
+        <span>Optional bonus: collect motes with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>
       </footer>
     </main>
   </body>

@@ -20,8 +20,8 @@ const resetButton = document.querySelector("#reset-button");
 const stitchButton = document.querySelector("#stitch-button");
 
 const TARGET_COUNT = 5;
-const LEVEL_DURATION = 90;
-const PENUMBRA_SAFE_PERIOD = 12;
+const LEVEL_DURATION = 180;
+const PENUMBRA_POST_TUTORIAL_GRACE = 12;
 const PENUMBRA_CYCLE_DURATION = 18;
 const PENUMBRA_WARNING_DURATION = 3;
 const PENUMBRA_SWEEP_DURATION = 6;
@@ -33,8 +33,7 @@ const BOBBIN_RAILS = [1, 2];
 const BOBBIN_TRACK_POSITIONS = [0.16, 0.28, 0.4, 0.5, 0.6, 0.72, 0.84];
 const BOBBIN_LAYOUT = [
   { rail: 1, x: 0.28, charge: 1, locked: false, targetRail: 2, targetX: 0.4 },
-  { rail: 1, x: 0.72, charge: -1, locked: false, targetRail: 1, targetX: 0.4 },
-  { rail: 2, x: 0.5, charge: -1, locked: true, targetRail: 2, targetX: 0.5 }
+  { rail: 1, x: 0.72, charge: -1, locked: false, targetRail: 1, targetX: 0.4 }
 ];
 const BOBBIN_CHARGE_COLORS = {
   positive: ["#f3c76d", "#e7ae54", "#ffe29a"],
@@ -67,6 +66,7 @@ const state = {
   railFeedback: null,
   patternComplete: false,
   selectedBobbinId: null,
+  tutorialCompletedAt: null,
   penumbraEventKey: ""
 };
 
@@ -188,9 +188,10 @@ function getRailX(position) {
 
 function getPenumbraState() {
   if (state.mode !== "playing" && state.mode !== "paused") return null;
-  if (state.elapsed < PENUMBRA_SAFE_PERIOD) return null;
+  if (state.tutorialCompletedAt === null) return null;
 
-  const elapsedSinceOnset = state.elapsed - PENUMBRA_SAFE_PERIOD;
+  const elapsedSinceOnset = state.elapsed - state.tutorialCompletedAt - PENUMBRA_POST_TUTORIAL_GRACE;
+  if (elapsedSinceOnset < 0) return null;
   const cycle = Math.floor(elapsedSinceOnset / PENUMBRA_CYCLE_DURATION);
   const cycleTime = elapsedSinceOnset % PENUMBRA_CYCLE_DURATION;
   const rail = BOBBIN_RAILS[cycle % BOBBIN_RAILS.length];
@@ -357,7 +358,7 @@ function requestBobbinMove(bobbin, target) {
   );
   bobbin.movementState = "moving";
   const complete = updatePatternProgress();
-  if (!complete && statusElement.textContent === "Pattern complete") setStatus("Exploring", true);
+  if (!complete && statusElement.textContent === "Pattern complete") setStatus("Tutorial", true);
   return true;
 }
 
@@ -411,9 +412,10 @@ function updateBobbins(deltaTime) {
         bobbin.movementState = "locked";
         bobbin.confirmationTime = 1.5;
         const complete = updatePatternProgress();
+        const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
         setMessage(complete
-          ? "Seam pattern complete. Every bobbin is stitched and locked."
-          : `Bobbin ${bobbin.id.slice(-3)} stitched. ${patternProgressElement.textContent} complete.`);
+          ? `Both seams stitched. Tutorial complete; the penumbra remains calm for ${PENUMBRA_POST_TUTORIAL_GRACE} seconds. Watch for warning bands.`
+          : `Seam ${stitchedCount}/${state.bobbins.length} stitched. Select the other bobbin and follow its target in the HUD.`);
         if (complete) setStatus("Pattern complete", true);
       }
       return;
@@ -474,8 +476,8 @@ function startGame() {
   }
   if (state.mode === "paused") {
     state.mode = "playing";
-    setStatus("Exploring", true);
-    setMessage("The light is drifting. Follow its glimmer.");
+    setStatus("Tutorial", true);
+    setMessage("Tutorial resumed. Select or move a bobbin to continue the seam lesson.");
     updatePenumbraNotice();
     startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
     return;
@@ -485,6 +487,7 @@ function startGame() {
   state.mode = "playing";
   state.score = 0;
   state.elapsed = 0;
+  state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
   state.remainingTime = LEVEL_DURATION;
   updateTimerDisplay();
@@ -501,8 +504,11 @@ function startGame() {
   updateSelectedBobbinHud();
   placeMotes(state.motes);
   updateScore();
-  setStatus("Exploring", true);
-  setMessage("The penumbra is calm for 12 seconds. Watch for warning bands.");
+  setStatus("Tutorial", true);
+  const selectedBobbin = state.bobbins.find((bobbin) => bobbin.id === state.selectedBobbinId);
+  setMessage(selectedBobbin
+    ? `Tutorial: move Bobbin ${selectedBobbin.id.slice(-3)} to ${formatBobbinPosition(selectedBobbin.assignedTarget)} with the arrow keys or direction pad.`
+    : "Level 01 tutorial: select either bobbin to inspect its charge and seam target.");
   startButton.innerHTML = 'Pause study <span aria-hidden="true">Ⅱ</span>';
   draw();
 }
@@ -511,7 +517,7 @@ function pauseGame() {
   if (state.mode !== "playing") return;
   state.mode = "paused";
   setStatus("Paused", false);
-  setMessage("Study paused. Your starlight is safe.");
+  setMessage("Tutorial paused. The spool and bobbins are safe.");
   startButton.innerHTML = 'Resume study <span aria-hidden="true">↗</span>';
 }
 
@@ -519,6 +525,7 @@ function resetGame() {
   state.mode = "ready";
   state.score = 0;
   state.elapsed = 0;
+  state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
   state.remainingTime = LEVEL_DURATION;
   updateTimerDisplay();
@@ -535,17 +542,9 @@ function resetGame() {
   heldDirections.clear();
   updateScore();
   setStatus("Ready", false);
-  setMessage("The observatory is quiet. Ready when you are.");
+  setMessage("Level 01 tutorial: select either bobbin to inspect its charge and seam target.");
   startButton.innerHTML = 'Begin study <span aria-hidden="true">↗</span>';
   draw();
-}
-
-function finishGame() {
-  state.mode = "complete";
-  updatePenumbraNotice();
-  setStatus("Complete", true);
-  setMessage("A beautiful catch. The observatory thanks you for your notes.");
-  startButton.innerHTML = 'Study again <span aria-hidden="true">↗</span>';
 }
 
 function endLevel() {
@@ -594,6 +593,9 @@ function updatePatternProgress() {
   const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
   patternProgressElement.textContent = `${stitchedCount}/${state.bobbins.length} stitched`;
   state.patternComplete = state.bobbins.length > 0 && stitchedCount === state.bobbins.length;
+  if (state.patternComplete && state.mode === "playing" && state.tutorialCompletedAt === null) {
+    state.tutorialCompletedAt = state.elapsed;
+  }
   return state.patternComplete;
 }
 
@@ -611,7 +613,7 @@ function updateSelectedBobbinHud() {
   if (!bobbin) {
     state.selectedBobbinId = null;
     selectionTitleElement.textContent = "No bobbin selected";
-    selectionStateElement.textContent = "Click or tap a bobbin to inspect it";
+    selectionStateElement.textContent = "Select a bobbin to see its target seam";
     selectedIdElement.textContent = "—";
     selectedChargeElement.textContent = "—";
     selectedChargeElement.classList.remove("charge-positive", "charge-negative");
@@ -681,12 +683,28 @@ function selectBobbinAtPointer(event) {
     .sort((a, b) => a.distance - b.distance)[0];
 
   state.selectedBobbinId = bobbin ? bobbin.item.id : null;
+  if (!bobbin) {
+    setMessage("Select a bobbin to inspect its charge and assigned seam target.");
+  } else if (isBobbinStitched(bobbin.item)) {
+    setMessage(`Bobbin ${bobbin.item.id.slice(-3)} is stitched and locked. Select the other bobbin to continue.`);
+  } else if (bobbin.item.movementState === "stitching") {
+    setMessage(`Bobbin ${bobbin.item.id.slice(-3)} is being stitched. Wait for the seam animation to finish.`);
+  } else if (bobbin.item.movementState === "moving") {
+    setMessage(`Bobbin ${bobbin.item.id.slice(-3)} is moving toward ${formatBobbinPosition(bobbin.item.assignedTarget)}.`);
+  } else if (bobbin.item.penumbraLockTime > 0) {
+    setMessage(`Bobbin ${bobbin.item.id.slice(-3)} is recovering from the shadow. Wait ${bobbin.item.penumbraLockTime.toFixed(1)} seconds before moving it.`);
+  } else if (isAtAssignedTarget(bobbin.item)) {
+    setMessage(`Bobbin ${bobbin.item.id.slice(-3)} is aligned. Press Enter or Stitch seam to lock it in place.`);
+  } else {
+    setMessage(`Tutorial: move Bobbin ${bobbin.item.id.slice(-3)} to ${formatBobbinPosition(bobbin.item.assignedTarget)} using the arrow keys or direction pad.`);
+  }
   updateSelectedBobbinHud();
   draw();
 }
 
 function clearBobbinSelection() {
   state.selectedBobbinId = null;
+  setMessage("Selection cleared. Select a bobbin to see its seam target and controls.");
   updateSelectedBobbinHud();
   draw();
 }
@@ -754,7 +772,7 @@ function moveSelectedBobbin(direction) {
 
   if (state.mode === "ready") startGame();
   if (!requestBobbinMove(bobbin, target)) return false;
-  setMessage(`Moving bobbin ${bobbin.id.slice(-3)} to ${formatBobbinPosition(target)}.`);
+  setMessage(`Moving Bobbin ${bobbin.id.slice(-3)} toward ${formatBobbinPosition(bobbin.assignedTarget)}. Use Enter or Stitch seam when aligned.`);
   updateSelectedBobbinHud();
   return true;
 }
@@ -847,12 +865,7 @@ function collectMotes() {
 
     state.score += 1;
     updateScore();
-    if (state.score === TARGET_COUNT) {
-      finishGame();
-    } else {
-      const notes = ["A mote recorded.", "Lovely. Keep following the glow.", "The field is opening up."];
-      setMessage(notes[Math.min(state.score - 1, notes.length - 1)]);
-    }
+    if (state.score === TARGET_COUNT) setMessage("Starlight bonus complete. Continue the seam tutorial.");
     return false;
   });
 }
@@ -1485,14 +1498,16 @@ function drawOverlay() {
     const heading = state.mode === "depleted"
       ? "SPOOL SUPPLY DEPLETED"
       : state.mode === "complete"
-        ? "FIELD STUDY COMPLETE"
-        : "THE NIGHT SKY IS YOURS";
+        ? "SEAM LESSON COMPLETE"
+        : "LEVEL 01 · TUTORIAL";
     context.fillText(heading, state.width / 2, state.height * 0.2);
     context.fillStyle = "rgba(219, 216, 236, 0.65)";
     context.font = "11px system-ui, sans-serif";
     const instruction = state.mode === "depleted"
       ? "Restart the level for a fresh spool"
-      : "Collect five motes of starlight";
+      : state.mode === "complete"
+        ? "Both bobbin seams are stitched"
+        : "Select a bobbin, follow its target, then stitch the seam";
     context.fillText(instruction, state.width / 2, state.height * 0.2 + 19);
   } else if (state.mode === "paused") {
     context.fillStyle = "rgba(16, 18, 31, 0.38)";
