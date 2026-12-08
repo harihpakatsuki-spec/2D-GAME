@@ -4,6 +4,12 @@ const canvas = document.querySelector("#game-canvas");
 const context = canvas.getContext("2d");
 const scoreElement = document.querySelector("#score");
 const patternProgressElement = document.querySelector("#pattern-progress");
+const selectionTitleElement = document.querySelector("#selection-title");
+const selectionStateElement = document.querySelector("#selection-state");
+const selectedIdElement = document.querySelector("#selected-id");
+const selectedChargeElement = document.querySelector("#selected-charge");
+const selectedCurrentElement = document.querySelector("#selected-current");
+const selectedTargetElement = document.querySelector("#selected-target");
 const statusElement = document.querySelector("#status");
 const statusDot = document.querySelector("#status-dot");
 const messageElement = document.querySelector("#message");
@@ -47,7 +53,8 @@ const state = {
   bobbins: [],
   nextBobbinId: 1,
   railFeedback: null,
-  patternComplete: false
+  patternComplete: false,
+  selectedBobbinId: null
 };
 
 function resizeCanvas() {
@@ -310,9 +317,11 @@ function startGame() {
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   state.motes = createMotes(TARGET_COUNT);
+  state.selectedBobbinId = null;
   state.bobbins = createBobbins();
   state.railFeedback = null;
   updatePatternProgress();
+  updateSelectedBobbinHud();
   placeMotes(state.motes);
   updateScore();
   setStatus("Exploring", true);
@@ -334,9 +343,11 @@ function resetGame() {
   state.score = 0;
   state.elapsed = 0;
   state.motes = [];
+  state.selectedBobbinId = null;
   state.bobbins = createBobbins();
   state.railFeedback = null;
   updatePatternProgress();
+  updateSelectedBobbinHud();
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   keysDown.clear();
@@ -369,6 +380,72 @@ function updatePatternProgress() {
   patternProgressElement.textContent = `${alignedCount}/${state.bobbins.length} aligned`;
   state.patternComplete = state.bobbins.length > 0 && alignedCount === state.bobbins.length;
   return state.patternComplete;
+}
+
+function formatBobbinPosition(position) {
+  const railLabel = String(Math.round(position.rail)).padStart(2, "0");
+  const percentage = `${Math.round(position.x * 100)}%`;
+  if (Math.abs(position.rail - Math.round(position.rail)) < 0.001) {
+    return `R${railLabel} · ${percentage}`;
+  }
+  return `R01↔02 · ${percentage}`;
+}
+
+function updateSelectedBobbinHud() {
+  const bobbin = state.bobbins.find((item) => item.id === state.selectedBobbinId);
+  if (!bobbin) {
+    state.selectedBobbinId = null;
+    selectionTitleElement.textContent = "No bobbin selected";
+    selectionStateElement.textContent = "Click or tap a bobbin to inspect it";
+    selectedIdElement.textContent = "—";
+    selectedChargeElement.textContent = "—";
+    selectedChargeElement.classList.remove("charge-positive", "charge-negative");
+    selectionStateElement.classList.remove("state-locked", "state-aligned");
+    selectedCurrentElement.textContent = "—";
+    selectedTargetElement.textContent = "—";
+    return;
+  }
+
+  selectionTitleElement.textContent = `Bobbin ${bobbin.id}`;
+  const movementLabel = bobbin.locked
+    ? "Locked"
+    : bobbin.movementState === "aligned"
+      ? "Aligned"
+      : bobbin.movementState === "moving"
+        ? "Moving"
+        : "Waiting";
+  selectionStateElement.textContent = `${movementLabel}${bobbin.locked && isBobbinAligned(bobbin) ? " · On target" : ""}`;
+  selectionStateElement.classList.toggle("state-locked", bobbin.locked);
+  selectionStateElement.classList.toggle("state-aligned", !bobbin.locked && bobbin.movementState === "aligned");
+  selectedIdElement.textContent = bobbin.id;
+  selectedChargeElement.textContent = bobbin.charge > 0 ? "+1 · Positive" : "−1 · Negative";
+  selectedChargeElement.classList.toggle("charge-positive", bobbin.charge > 0);
+  selectedChargeElement.classList.toggle("charge-negative", bobbin.charge < 0);
+  selectedCurrentElement.textContent = formatBobbinPosition(bobbin.currentPosition);
+  selectedTargetElement.textContent = formatBobbinPosition(bobbin.assignedTarget);
+}
+
+function selectBobbinAtPointer(event) {
+  const bounds = canvas.getBoundingClientRect();
+  const pointer = {
+    x: ((event.clientX - bounds.left) / bounds.width) * state.width,
+    y: ((event.clientY - bounds.top) / bounds.height) * state.height
+  };
+  const hitRadius = 24;
+  const bobbin = state.bobbins
+    .map((item) => ({
+      item,
+      distance: Math.hypot(
+        getRailX(item.currentPosition) - pointer.x,
+        getRailY(item.currentPosition.rail) - pointer.y
+      )
+    }))
+    .filter((entry) => entry.distance <= hitRadius)
+    .sort((a, b) => a.distance - b.distance)[0];
+
+  state.selectedBobbinId = bobbin ? bobbin.item.id : null;
+  updateSelectedBobbinHud();
+  draw();
 }
 
 function setStatus(label, isActive) {
@@ -634,9 +711,24 @@ function drawBobbin(bobbin) {
   const y = getRailY(bobbin.currentPosition.rail);
   const isLocked = bobbin.locked;
   const isAligned = isBobbinAligned(bobbin);
+  const isSelected = state.selectedBobbinId === bobbin.id;
 
   context.save();
   context.translate(x, y);
+  if (isSelected) {
+    const pulse = 1 + Math.sin(state.elapsed * 5) * 0.08;
+    context.strokeStyle = "#fff0a8";
+    context.shadowColor = "#ffe68a";
+    context.shadowBlur = 16;
+    context.lineWidth = 2;
+    context.setLineDash([4, 3]);
+    context.lineDashOffset = -state.elapsed * 12;
+    context.beginPath();
+    context.arc(0, 0, 19 * pulse, 0, Math.PI * 2);
+    context.stroke();
+    context.setLineDash([]);
+    context.shadowBlur = 0;
+  }
   if (bobbin.confirmationTime > 0) {
     const progress = 1 - bobbin.confirmationTime / 1.5;
     context.globalAlpha = bobbin.confirmationTime / 1.5;
@@ -903,6 +995,7 @@ function draw() {
   state.motes.forEach(drawMote);
   drawPlayer();
   drawOverlay();
+  updateSelectedBobbinHud();
 }
 
 function frame(timestamp) {
@@ -951,6 +1044,10 @@ function bindDirectionButtons() {
 
 startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
+canvas.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  selectBobbinAtPointer(event);
+});
 window.addEventListener("keydown", handleKeyDown);
 window.addEventListener("keyup", handleKeyUp);
 window.addEventListener("blur", () => {
@@ -962,5 +1059,6 @@ window.addEventListener("resize", resizeCanvas);
 bindDirectionButtons();
 state.bobbins = createBobbins();
 updatePatternProgress();
+updateSelectedBobbinHud();
 resizeCanvas();
 requestAnimationFrame(frame);

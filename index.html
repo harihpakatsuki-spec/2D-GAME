@@ -41,6 +41,32 @@
           </div>
         </div>
 
+        <div class="selection-hud" aria-label="Selected bobbin details">
+          <div class="selection-summary">
+            <span class="selection-caption">Selected bobbin</span>
+            <strong id="selection-title" aria-live="polite">No bobbin selected</strong>
+            <span class="selection-state" id="selection-state">Click or tap a bobbin to inspect it</span>
+          </div>
+          <div class="selection-details">
+            <div class="selection-detail">
+              <span class="hud-label">ID</span>
+              <strong id="selected-id">—</strong>
+            </div>
+            <div class="selection-detail">
+              <span class="hud-label">Charge</span>
+              <strong id="selected-charge">—</strong>
+            </div>
+            <div class="selection-detail">
+              <span class="hud-label">Current position</span>
+              <strong id="selected-current">—</strong>
+            </div>
+            <div class="selection-detail">
+              <span class="hud-label">Target position</span>
+              <strong id="selected-target">—</strong>
+            </div>
+          </div>
+        </div>
+
         <div class="canvas-wrap">
           <canvas id="game-canvas" aria-label="Move the bobbin with the arrow keys or WASD to collect five starlight motes.">
             Your browser does not support HTML Canvas.
@@ -70,6 +96,8 @@
 
       <footer class="page-note">
         <span>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys</span>
+        <span class="note-separator" aria-hidden="true">✳</span>
+        <span>Click or tap a bobbin to inspect it</span>
         <span class="note-separator" aria-hidden="true">✳</span>
         <span>Gather the wandering light</span>
       </footer>

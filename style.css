@@ -53,8 +53,32 @@ h1 span { color: var(--lilac); }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #777487; }
 .status-dot.is-live { background: var(--mint); box-shadow: 0 0 11px rgba(167, 231, 206, 0.72); }
 
+.selection-hud {
+  display: grid;
+  grid-template-columns: minmax(145px, 0.8fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 20px;
+  padding: 11px 22px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(15, 17, 30, 0.58);
+}
+
+.selection-summary { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.selection-caption { color: var(--muted); font: 9px "Cascadia Mono", Consolas, monospace; letter-spacing: 0.12em; text-transform: uppercase; }
+.selection-summary strong { overflow: hidden; color: #e9e3ff; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.selection-state { color: #9996a9; font-size: 10px; }
+.selection-state.state-locked { color: #e4c47f; }
+.selection-state.state-aligned { color: var(--mint); }
+.selection-details { display: grid; grid-template-columns: 0.45fr 0.65fr 1.2fr 1.2fr; gap: 12px; min-width: 0; }
+.selection-detail { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.selection-detail strong { overflow: hidden; color: #d7d4e1; font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.selection-detail .charge-positive { color: #f3c76d; }
+.selection-detail .charge-negative { color: #b39bff; }
+.selection-detail .state-locked { color: #e4c47f; }
+.selection-detail .state-aligned { color: var(--mint); }
+
 .canvas-wrap { position: relative; padding: 12px 12px 0; background: #171827; }
-#game-canvas { display: block; width: 100%; height: clamp(260px, 48vw, 430px); border-radius: 8px; background: #101522; touch-action: none; }
+#game-canvas { display: block; width: 100%; height: clamp(260px, 48vw, 430px); border-radius: 8px; background: #101522; cursor: crosshair; touch-action: none; }
 .canvas-caption { position: absolute; right: 25px; bottom: 13px; left: 25px; display: flex; justify-content: space-between; color: rgba(220, 218, 237, 0.48); font-size: 8px; pointer-events: none; }
 .canvas-caption b { color: var(--mint); font-weight: 400; }
 .game-footer { padding: 14px 22px 18px; }
@@ -85,6 +109,9 @@ kbd { display: inline-block; min-width: 18px; margin-left: 4px; padding: 3px 4px
   .hud { min-height: 64px; gap: 10px; padding: 12px 14px; }
   .hud-location { display: none; }
   .hud-item .hud-value { font-size: 11px; }
+  .selection-hud { grid-template-columns: 1fr; gap: 10px; padding: 10px 14px; }
+  .selection-details { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .selection-detail strong { font-size: 10px; }
   .canvas-wrap { padding: 8px 8px 0; }
   #game-canvas { height: clamp(250px, 66vw, 360px); }
   .game-footer { padding: 13px 14px 15px; }
