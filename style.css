@@ -74,6 +74,7 @@ h1 span { color: var(--lilac); }
 .selection-state { color: #9996a9; font-size: 10px; }
 .selection-state.state-locked { color: #e4c47f; }
 .selection-state.state-aligned { color: var(--mint); }
+.selection-state.state-hazard { color: #ffca7b; }
 .selection-details { display: grid; grid-template-columns: 0.45fr 0.65fr 1.2fr 1.2fr; gap: 12px; min-width: 0; }
 .selection-detail { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .selection-detail strong { overflow: hidden; color: #d7d4e1; font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
