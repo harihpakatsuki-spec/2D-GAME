@@ -101,8 +101,8 @@ const GAME_STATES = Object.freeze({
 });
 const GAME_STATE_TRANSITIONS = {
   [GAME_STATES.MENU]: [GAME_STATES.TUTORIAL, GAME_STATES.PLAYING],
-  [GAME_STATES.TUTORIAL]: [GAME_STATES.PAUSED, GAME_STATES.LEVEL_COMPLETED, GAME_STATES.GAME_OVER, GAME_STATES.MENU],
-  [GAME_STATES.PLAYING]: [GAME_STATES.PAUSED, GAME_STATES.LEVEL_COMPLETED, GAME_STATES.GAME_OVER, GAME_STATES.MENU],
+  [GAME_STATES.TUTORIAL]: [GAME_STATES.PAUSED, GAME_STATES.LEVEL_COMPLETED, GAME_STATES.GAME_OVER, GAME_STATES.FINAL_VICTORY, GAME_STATES.MENU],
+  [GAME_STATES.PLAYING]: [GAME_STATES.PAUSED, GAME_STATES.LEVEL_COMPLETED, GAME_STATES.GAME_OVER, GAME_STATES.FINAL_VICTORY, GAME_STATES.MENU],
   [GAME_STATES.PAUSED]: [GAME_STATES.TUTORIAL, GAME_STATES.PLAYING, GAME_STATES.MENU],
   [GAME_STATES.LEVEL_COMPLETED]: [GAME_STATES.MENU],
   [GAME_STATES.GAME_OVER]: [GAME_STATES.MENU],
@@ -541,6 +541,10 @@ function playTone(frequency, duration, options = {}) {
   envelope.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   oscillator.connect(envelope);
   envelope.connect(masterAudioGain);
+  oscillator.onended = () => {
+    oscillator.disconnect();
+    envelope.disconnect();
+  };
   oscillator.start(now);
   oscillator.stop(now + duration + 0.02);
 }
@@ -1336,12 +1340,13 @@ function showMainMenu() {
 }
 
 function hideMainMenu() {
-  if (mainMenuElement.hidden) return;
-  mainMenuElement.hidden = true;
-  gameInterfaceElement.inert = false;
-  gameInterfaceElement.setAttribute("aria-hidden", "false");
-  document.body.classList.remove("main-menu-open");
-  startButton.focus();
+  if (!mainMenuElement.hidden) {
+    mainMenuElement.hidden = true;
+    gameInterfaceElement.inert = false;
+    gameInterfaceElement.setAttribute("aria-hidden", "false");
+    document.body.classList.remove("main-menu-open");
+  }
+  canvas.focus({ preventScroll: true });
 }
 
 function openMainMenu() {
@@ -1599,14 +1604,12 @@ function advanceToNextLevel() {
   state.level += 1;
   resetGame();
   startGame();
-  startButton.focus();
 }
 
 function restartLevel() {
   if (state.gameState !== GAME_STATES.GAME_OVER) return;
   resetGame();
   startGame();
-  startButton.focus();
 }
 
 function handleResultRestart() {
@@ -1614,7 +1617,6 @@ function handleResultRestart() {
     state.level = 1;
     resetGame();
     startGame();
-    startButton.focus();
     return;
   }
   restartLevel();
@@ -2844,8 +2846,9 @@ function frame(timestamp) {
 
 function handleKeyDown(event) {
   if (!mainMenuElement.hidden
-    || audioMuteButtons.includes(event.target)
-    || audioVolumeSliders.includes(event.target)) return;
+    || audioVolumeSliders.includes(event.target)
+    || (event.target instanceof HTMLButtonElement
+      && (event.code === "Enter" || event.code === "Space"))) return;
   if (directions[event.code]) {
     event.preventDefault();
     if (!isGameplayActive()) return;
@@ -2865,9 +2868,11 @@ function handleKeyDown(event) {
   }
   if (event.code === "Escape" && !event.repeat) {
     event.preventDefault();
-    if (isGameplayActive() || state.gameState === GAME_STATES.PAUSED) {
+    if (isGameplayActive()) {
       if (state.selectedBobbinId) clearBobbinSelection();
       else pauseGame();
+    } else if (state.gameState === GAME_STATES.PAUSED) {
+      startGame();
     }
   }
 }
@@ -2981,6 +2986,7 @@ canvas.addEventListener("pointerdown", (event) => {
     || event.isPrimary === false
     || (event.pointerType === "mouse" && event.button !== 0)) return;
   event.preventDefault();
+  canvas.focus({ preventScroll: true });
   selectBobbinAtPointer(event);
 });
 window.addEventListener("keydown", handleKeyDown);
