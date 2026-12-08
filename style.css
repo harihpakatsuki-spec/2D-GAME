@@ -47,6 +47,11 @@ h1 span { color: var(--lilac); }
 .hud-item { display: flex; flex-direction: column; gap: 5px; }
 .hud-label { color: var(--muted); font-size: 9px; }
 .hud-value { font-size: 13px; font-weight: 600; }
+.hud-timer { min-width: 82px; padding: 5px 10px; border: 1px solid rgba(215, 185, 105, 0.2); border-radius: 7px; background: rgba(215, 185, 105, 0.06); }
+.hud-timer .hud-label { color: #c2ad79; }
+.hud-timer .hud-value { color: #ffe39b; font-family: "Cascadia Mono", Consolas, monospace; font-size: 17px; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+.hud-timer .hud-value.is-low { color: #ffb36e; }
+.hud-timer .hud-value.is-critical { color: #ff7f87; text-shadow: 0 0 12px rgba(255, 91, 110, 0.65); }
 .hud-divider { margin: 0 5px; color: var(--muted); }
 .hud-location { margin-right: auto; margin-left: clamp(8px, 8vw, 70px); }
 .hud-status { flex-direction: row; align-items: center; gap: 8px; }
@@ -112,6 +117,7 @@ kbd { display: inline-block; min-width: 18px; margin-left: 4px; padding: 3px 4px
   .hud { min-height: 64px; gap: 10px; padding: 12px 14px; }
   .hud-location { display: none; }
   .hud-item .hud-value { font-size: 11px; }
+  .hud-timer .hud-value { font-size: 15px; }
   .selection-hud { grid-template-columns: 1fr; gap: 10px; padding: 10px 14px; }
   .selection-details { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .selection-detail strong { font-size: 10px; }

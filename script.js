@@ -4,6 +4,7 @@ const canvas = document.querySelector("#game-canvas");
 const context = canvas.getContext("2d");
 const scoreElement = document.querySelector("#score");
 const patternProgressElement = document.querySelector("#pattern-progress");
+const levelTimerElement = document.querySelector("#level-timer");
 const selectionTitleElement = document.querySelector("#selection-title");
 const selectionStateElement = document.querySelector("#selection-state");
 const selectedIdElement = document.querySelector("#selected-id");
@@ -18,6 +19,7 @@ const resetButton = document.querySelector("#reset-button");
 const stitchButton = document.querySelector("#stitch-button");
 
 const TARGET_COUNT = 5;
+const LEVEL_DURATION = 90;
 const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
 const BOBBIN_RAILS = [1, 2];
@@ -48,6 +50,7 @@ const state = {
   elapsed: 0,
   mode: "ready",
   score: 0,
+  remainingTime: LEVEL_DURATION,
   player: { x: 0, y: 0 },
   motes: [],
   stars: [],
@@ -312,10 +315,12 @@ function startGame() {
     return;
   }
 
-  const isNewStudy = state.mode === "complete";
+  const isNewStudy = state.mode === "complete" || state.mode === "depleted";
   state.mode = "playing";
   state.score = 0;
   state.elapsed = 0;
+  state.remainingTime = LEVEL_DURATION;
+  updateTimerDisplay();
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   state.motes = createMotes(TARGET_COUNT);
@@ -346,6 +351,8 @@ function resetGame() {
   state.mode = "ready";
   state.score = 0;
   state.elapsed = 0;
+  state.remainingTime = LEVEL_DURATION;
+  updateTimerDisplay();
   state.motes = [];
   state.selectedBobbinId = null;
   state.bobbins = createBobbins();
@@ -368,6 +375,34 @@ function finishGame() {
   setStatus("Complete", true);
   setMessage("A beautiful catch. The observatory thanks you for your notes.");
   startButton.innerHTML = 'Study again <span aria-hidden="true">↗</span>';
+}
+
+function endLevel() {
+  state.mode = "depleted";
+  state.remainingTime = 0;
+  updateTimerDisplay();
+  keysDown.clear();
+  heldDirections.clear();
+  setStatus("Spool empty", false);
+  setMessage("The spool is depleted. Restart the level to try again.");
+  startButton.innerHTML = 'Restart level <span aria-hidden="true">↻</span>';
+  updateSelectedBobbinHud();
+}
+
+function updateTimerDisplay() {
+  const totalSeconds = Math.max(0, Math.ceil(state.remainingTime));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  const display = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  if (levelTimerElement.textContent !== display) {
+    levelTimerElement.textContent = display;
+    levelTimerElement.setAttribute(
+      "aria-label",
+      `${minutes} minute${minutes === 1 ? "" : "s"} ${seconds} second${seconds === 1 ? "" : "s"} remaining`
+    );
+  }
+  levelTimerElement.classList.toggle("is-low", totalSeconds <= 20 && totalSeconds > 10);
+  levelTimerElement.classList.toggle("is-critical", totalSeconds <= 10);
 }
 
 function updateScore() {
@@ -437,7 +472,9 @@ function updateSelectedBobbinHud() {
   selectedChargeElement.classList.toggle("charge-negative", bobbin.charge < 0);
   selectedCurrentElement.textContent = formatBobbinPosition(bobbin.currentPosition);
   selectedTargetElement.textContent = formatBobbinPosition(bobbin.assignedTarget);
-  stitchButton.disabled = bobbin.locked
+  stitchButton.disabled = state.mode === "depleted"
+    || state.mode === "complete"
+    || bobbin.locked
     || bobbin.movementState === "moving"
     || bobbin.movementState === "stitching"
     || !isAtAssignedTarget(bobbin);
@@ -491,6 +528,10 @@ function moveSelectedBobbin(direction) {
     setMessage("Begin a new study before moving bobbins.");
     return false;
   }
+  if (state.mode === "depleted") {
+    setMessage("The spool is empty. Restart the level before moving bobbins.");
+    return false;
+  }
   if (bobbin.movementState === "stitching") {
     setMessage(`Bobbin ${bobbin.id.slice(-3)} is being stitched and cannot move.`);
     return false;
@@ -542,6 +583,10 @@ function stitchSelectedBobbin() {
   const bobbin = state.bobbins.find((item) => item.id === state.selectedBobbinId);
   if (!bobbin) {
     setMessage("Select a bobbin before stitching a seam.");
+    return false;
+  }
+  if (state.mode === "depleted" || state.mode === "complete") {
+    setMessage("The level has ended. Restart it before stitching another seam.");
     return false;
   }
   if (bobbin.movementState === "stitching") {
@@ -631,6 +676,12 @@ function update(deltaTime) {
   }
   if (state.mode !== "playing") return;
   state.elapsed += deltaTime;
+  state.remainingTime = Math.max(0, state.remainingTime - deltaTime);
+  updateTimerDisplay();
+  if (state.remainingTime <= 0) {
+    endLevel();
+    return;
+  }
   updateBobbins(deltaTime);
   movePlayer(deltaTime);
   collectMotes();
@@ -1148,15 +1199,23 @@ function drawOverlay() {
   if (state.mode === "playing") return;
   context.save();
   context.textAlign = "center";
-  if (state.mode === "ready" || state.mode === "complete") {
+  if (state.mode === "ready" || state.mode === "complete" || state.mode === "depleted") {
     context.fillStyle = "rgba(16, 18, 31, 0.18)";
     context.fillRect(0, 0, state.width, state.height);
     context.fillStyle = "#e9e3ff";
     context.font = "600 14px system-ui, sans-serif";
-    context.fillText(state.mode === "complete" ? "FIELD STUDY COMPLETE" : "THE NIGHT SKY IS YOURS", state.width / 2, state.height * 0.2);
+    const heading = state.mode === "depleted"
+      ? "SPOOL SUPPLY DEPLETED"
+      : state.mode === "complete"
+        ? "FIELD STUDY COMPLETE"
+        : "THE NIGHT SKY IS YOURS";
+    context.fillText(heading, state.width / 2, state.height * 0.2);
     context.fillStyle = "rgba(219, 216, 236, 0.65)";
     context.font = "11px system-ui, sans-serif";
-    context.fillText("Collect five motes of starlight", state.width / 2, state.height * 0.2 + 19);
+    const instruction = state.mode === "depleted"
+      ? "Restart the level for a fresh spool"
+      : "Collect five motes of starlight";
+    context.fillText(instruction, state.width / 2, state.height * 0.2 + 19);
   } else if (state.mode === "paused") {
     context.fillStyle = "rgba(16, 18, 31, 0.38)";
     context.fillRect(0, 0, state.width, state.height);
@@ -1260,5 +1319,6 @@ bindDirectionButtons();
 state.bobbins = createBobbins();
 updatePatternProgress();
 updateSelectedBobbinHud();
+updateTimerDisplay();
 resizeCanvas();
 requestAnimationFrame(frame);
