@@ -3,6 +3,7 @@
 const canvas = document.querySelector("#game-canvas");
 const context = canvas.getContext("2d");
 const scoreElement = document.querySelector("#score");
+const patternProgressElement = document.querySelector("#pattern-progress");
 const statusElement = document.querySelector("#status");
 const statusDot = document.querySelector("#status-dot");
 const messageElement = document.querySelector("#message");
@@ -15,9 +16,9 @@ const PLAYER_SPEED = 220;
 const BOBBIN_RAILS = [1, 2];
 const BOBBIN_TRACK_POSITIONS = [0.16, 0.28, 0.4, 0.5, 0.6, 0.72, 0.84];
 const BOBBIN_LAYOUT = [
-  { rail: 1, x: 0.28, charge: 1, locked: false },
-  { rail: 1, x: 0.72, charge: -1, locked: false },
-  { rail: 2, x: 0.5, charge: -1, locked: true }
+  { rail: 1, x: 0.28, charge: 1, locked: false, targetRail: 2, targetX: 0.4 },
+  { rail: 1, x: 0.72, charge: -1, locked: false, targetRail: 1, targetX: 0.4 },
+  { rail: 2, x: 0.5, charge: -1, locked: true, targetRail: 2, targetX: 0.5 }
 ];
 const BOBBIN_CHARGE_COLORS = {
   positive: ["#f3c76d", "#e7ae54", "#ffe29a"],
@@ -45,7 +46,8 @@ const state = {
   stars: [],
   bobbins: [],
   nextBobbinId: 1,
-  railFeedback: null
+  railFeedback: null,
+  patternComplete: false
 };
 
 function resizeCanvas() {
@@ -95,12 +97,14 @@ function createBobbins() {
       charge: layout.charge,
       currentPosition: { rail: layout.rail, x: layout.x },
       targetPosition: { rail: layout.rail, x: layout.x },
+      assignedTarget: { rail: layout.targetRail, x: layout.targetX },
       movementState: layout.locked ? "locked" : "idle",
       locked: layout.locked,
       color: BOBBIN_CHARGE_COLORS[chargeType][index % 3],
       movementStartPosition: { rail: layout.rail, x: layout.x },
       movementProgress: 0,
       movementDuration: 0,
+      confirmationTime: 0,
       waitTime: 0.5 + Math.random() * 1.5
     };
     state.nextBobbinId += 1;
@@ -222,28 +226,17 @@ function requestBobbinMove(bobbin, target) {
 }
 
 function chooseBobbinTarget(bobbin) {
-  const currentRail = Math.round(bobbin.currentPosition.rail);
-  const targets = BOBBIN_RAILS.flatMap((rail) => BOBBIN_TRACK_POSITIONS.map((x) => ({ rail, x })));
-  const validStops = targets.filter((target) => Math.abs(target.x - bobbin.currentPosition.x) >= 0.0001
-    || target.rail !== currentRail);
-  const verticalMoves = targets.filter((target) => target.rail !== currentRail);
-  const horizontalMoves = validStops.filter((target) => target.rail === currentRail);
-  const preferred = Math.random() < 0.45 ? verticalMoves : horizontalMoves;
-  const alternatives = preferred === verticalMoves ? horizontalMoves : verticalMoves;
-  const candidates = (preferred.length ? preferred : alternatives).filter((target) => validStops.includes(target));
-
-  if (!candidates.length) {
-    bobbin.waitTime = 0.5;
+  if (isBobbinAligned(bobbin)) {
+    bobbin.movementState = "aligned";
     return;
   }
-
-  const target = candidates[Math.floor(Math.random() * candidates.length)];
-  if (!requestBobbinMove(bobbin, target)) bobbin.waitTime = 1.5;
+  if (!requestBobbinMove(bobbin, bobbin.assignedTarget)) bobbin.waitTime = 1.5;
 }
 
 function updateBobbins(deltaTime) {
   state.bobbins.forEach((bobbin) => {
-    if (bobbin.locked) return;
+    bobbin.confirmationTime = Math.max(0, bobbin.confirmationTime - deltaTime);
+    if (bobbin.locked || bobbin.movementState === "aligned") return;
 
     if (bobbin.movementState === "idle") {
       bobbin.waitTime -= deltaTime;
@@ -275,9 +268,17 @@ function updateBobbins(deltaTime) {
     bobbin.currentPosition = nextPosition;
     if (progress >= 1) {
       bobbin.currentPosition = { ...bobbin.targetPosition };
-      bobbin.movementState = "idle";
       bobbin.movementProgress = 0;
-      bobbin.waitTime = 0.7 + Math.random() * 1.4;
+      bobbin.movementState = isBobbinAligned(bobbin) ? "aligned" : "idle";
+      bobbin.waitTime = 0.7;
+      if (bobbin.movementState === "aligned") {
+        bobbin.confirmationTime = 1.5;
+        const complete = updatePatternProgress();
+        setMessage(complete
+          ? "Seam pattern complete. Every bobbin is aligned with its target."
+          : `Bobbin ${bobbin.id.slice(-3)} aligned. ${patternProgressElement.textContent} on target.`);
+        if (complete) setStatus("Pattern complete", true);
+      }
     }
   });
 }
@@ -311,6 +312,7 @@ function startGame() {
   state.motes = createMotes(TARGET_COUNT);
   state.bobbins = createBobbins();
   state.railFeedback = null;
+  updatePatternProgress();
   placeMotes(state.motes);
   updateScore();
   setStatus("Exploring", true);
@@ -334,6 +336,7 @@ function resetGame() {
   state.motes = [];
   state.bobbins = createBobbins();
   state.railFeedback = null;
+  updatePatternProgress();
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   keysDown.clear();
@@ -354,6 +357,18 @@ function finishGame() {
 
 function updateScore() {
   scoreElement.textContent = String(state.score);
+}
+
+function isBobbinAligned(bobbin) {
+  return Math.abs(bobbin.currentPosition.rail - bobbin.assignedTarget.rail) < 0.0001
+    && Math.abs(bobbin.currentPosition.x - bobbin.assignedTarget.x) < 0.0001;
+}
+
+function updatePatternProgress() {
+  const alignedCount = state.bobbins.filter(isBobbinAligned).length;
+  patternProgressElement.textContent = `${alignedCount}/${state.bobbins.length} aligned`;
+  state.patternComplete = state.bobbins.length > 0 && alignedCount === state.bobbins.length;
+  return state.patternComplete;
 }
 
 function setStatus(label, isActive) {
@@ -618,11 +633,22 @@ function drawBobbin(bobbin) {
   const x = getRailX(bobbin.currentPosition);
   const y = getRailY(bobbin.currentPosition.rail);
   const isLocked = bobbin.locked;
+  const isAligned = isBobbinAligned(bobbin);
 
   context.save();
   context.translate(x, y);
+  if (bobbin.confirmationTime > 0) {
+    const progress = 1 - bobbin.confirmationTime / 1.5;
+    context.globalAlpha = bobbin.confirmationTime / 1.5;
+    context.strokeStyle = "#a7e7ce";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(0, 0, 15 + progress * 10, 0, Math.PI * 2);
+    context.stroke();
+    context.globalAlpha = 1;
+  }
   context.shadowColor = bobbin.color;
-  context.shadowBlur = isLocked ? 7 : 14;
+  context.shadowBlur = isAligned ? 10 : 14;
   context.fillStyle = bobbin.color;
   context.beginPath();
   context.ellipse(0, -9, 9, 4, 0, 0, Math.PI * 2);
@@ -662,7 +688,62 @@ function drawBobbin(bobbin) {
   context.font = "7px Consolas, monospace";
   context.textBaseline = "top";
   context.fillText(bobbin.id.slice(-3), 0, 15);
+  if (isAligned) {
+    context.fillStyle = "#a7e7ce";
+    context.font = "bold 11px system-ui, sans-serif";
+    context.textBaseline = "middle";
+    context.fillText("✓", 12, -13);
+  }
   context.restore();
+}
+
+function drawBobbinTargets() {
+  state.bobbins.forEach((bobbin) => {
+    const x = getRailX(bobbin.assignedTarget);
+    const y = getRailY(bobbin.assignedTarget.rail);
+    const aligned = isBobbinAligned(bobbin);
+    const color = aligned ? "#a7e7ce" : bobbin.color;
+    const pulse = aligned ? 1 : 1 + Math.sin(state.elapsed * 3 + bobbin.id.length) * 0.08;
+
+    context.save();
+    context.globalAlpha = aligned ? 0.78 : 0.58;
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = 1.5;
+    context.shadowColor = color;
+    context.shadowBlur = aligned ? 12 : 8;
+    context.beginPath();
+    context.arc(x, y, 13 * pulse, 0, Math.PI * 2);
+    context.stroke();
+    context.shadowBlur = 0;
+    context.beginPath();
+    context.moveTo(x, y - 5);
+    context.lineTo(x + 5, y);
+    context.lineTo(x, y + 5);
+    context.lineTo(x - 5, y);
+    context.closePath();
+    context.stroke();
+    context.font = "7px Consolas, monospace";
+    context.textAlign = "center";
+    context.fillText(aligned ? "ALIGNED" : `SEAM ${bobbin.id.slice(-3)}`, x, y - 19);
+    context.restore();
+  });
+}
+
+function drawBobbinAlignmentLines() {
+  state.bobbins.forEach((bobbin) => {
+    if (isBobbinAligned(bobbin)) return;
+    context.save();
+    context.globalAlpha = 0.22;
+    context.strokeStyle = bobbin.color;
+    context.lineWidth = 1;
+    context.setLineDash([2, 5]);
+    context.beginPath();
+    context.moveTo(getRailX(bobbin.currentPosition), getRailY(bobbin.currentPosition.rail));
+    context.lineTo(getRailX(bobbin.assignedTarget), getRailY(bobbin.assignedTarget.rail));
+    context.stroke();
+    context.restore();
+  });
 }
 
 function drawBobbins() {
@@ -714,6 +795,8 @@ function drawEnvironment() {
   drawBalconies();
   drawBobbinRail(height * 0.43, 1);
   drawBobbinRail(height * 0.68, 2);
+  drawBobbinAlignmentLines();
+  drawBobbinTargets();
   drawBobbins();
 
   const floor = context.createLinearGradient(0, height * 0.82, 0, height);
@@ -878,5 +961,6 @@ window.addEventListener("blur", () => {
 window.addEventListener("resize", resizeCanvas);
 bindDirectionButtons();
 state.bobbins = createBobbins();
+updatePatternProgress();
 resizeCanvas();
 requestAnimationFrame(frame);

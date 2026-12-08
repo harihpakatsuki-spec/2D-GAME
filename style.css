@@ -83,8 +83,8 @@ kbd { display: inline-block; min-width: 18px; margin-left: 4px; padding: 3px 4px
   .observatory-mark { width: 44px; height: 44px; }
   .mark-moon { top: 12px; left: 14px; }
   .hud { min-height: 64px; gap: 10px; padding: 12px 14px; }
-  .hud-location { margin-left: 3px; }
-  .hud-location .hud-value { font-size: 11px; }
+  .hud-location { display: none; }
+  .hud-item .hud-value { font-size: 11px; }
   .canvas-wrap { padding: 8px 8px 0; }
   #game-canvas { height: clamp(250px, 66vw, 360px); }
   .game-footer { padding: 13px 14px 15px; }
