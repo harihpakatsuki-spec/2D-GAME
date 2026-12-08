@@ -12,6 +12,12 @@ const resetButton = document.querySelector("#reset-button");
 const TARGET_COUNT = 5;
 const PLAYER_RADIUS = 13;
 const PLAYER_SPEED = 220;
+const BOBBIN_RAILS = [1, 2];
+const BOBBIN_START_POSITIONS = [0.22, 0.5, 0.78];
+const BOBBIN_CHARGE_COLORS = {
+  positive: ["#f3c76d", "#e7ae54", "#ffe29a"],
+  negative: ["#84ccff", "#b39bff", "#78e1d4"]
+};
 const keysDown = new Set();
 const directions = {
   ArrowUp: "up", KeyW: "up",
@@ -31,7 +37,9 @@ const state = {
   score: 0,
   player: { x: 0, y: 0 },
   motes: [],
-  stars: []
+  stars: [],
+  bobbins: [],
+  nextBobbinId: 1
 };
 
 function resizeCanvas() {
@@ -73,6 +81,71 @@ function createMotes(count) {
   }));
 }
 
+function createBobbins() {
+  const bobbins = [];
+  BOBBIN_RAILS.forEach((rail, railIndex) => {
+    BOBBIN_START_POSITIONS.forEach((position, index) => {
+      const charge = (railIndex + index) % 2 === 0 ? 1 : -1;
+      const locked = index === 1;
+      const bobbin = {
+        id: `bobbin-${String(state.nextBobbinId).padStart(3, "0")}`,
+        charge,
+        currentPosition: { rail, x: position },
+        targetPosition: { rail, x: position },
+        movementState: locked ? "locked" : "idle",
+        locked,
+        color: BOBBIN_CHARGE_COLORS[charge > 0 ? "positive" : "negative"][(railIndex + index) % 3],
+        speed: 0.12 + Math.random() * 0.08,
+        waitTime: 0.5 + Math.random() * 1.5
+      };
+      state.nextBobbinId += 1;
+      bobbins.push(bobbin);
+    });
+  });
+  return bobbins;
+}
+
+function getRailY(rail) {
+  return state.height * (rail === 1 ? 0.43 : 0.68);
+}
+
+function getRailX(position) {
+  const left = state.width * 0.115;
+  const usableWidth = state.width * 0.77;
+  return left + usableWidth * position.x;
+}
+
+function chooseBobbinTarget(bobbin) {
+  const candidates = [0.16, 0.28, 0.4, 0.6, 0.72, 0.84].filter(
+    (position) => Math.abs(position - bobbin.currentPosition.x) >= 0.14
+  );
+  const targetX = candidates[Math.floor(Math.random() * candidates.length)];
+  bobbin.targetPosition = { rail: bobbin.currentPosition.rail, x: targetX };
+  bobbin.movementState = "moving";
+}
+
+function updateBobbins(deltaTime) {
+  state.bobbins.forEach((bobbin) => {
+    if (bobbin.locked) return;
+
+    if (bobbin.movementState === "idle") {
+      bobbin.waitTime -= deltaTime;
+      if (bobbin.waitTime <= 0) chooseBobbinTarget(bobbin);
+      return;
+    }
+
+    const difference = bobbin.targetPosition.x - bobbin.currentPosition.x;
+    const step = bobbin.speed * deltaTime;
+    if (Math.abs(difference) <= step) {
+      bobbin.currentPosition.x = bobbin.targetPosition.x;
+      bobbin.movementState = "idle";
+      bobbin.waitTime = 0.7 + Math.random() * 1.4;
+    } else {
+      bobbin.currentPosition.x += Math.sign(difference) * step;
+    }
+  });
+}
+
 function placeMotes(motes) {
   const margin = 30;
   motes.forEach((mote) => {
@@ -100,6 +173,7 @@ function startGame() {
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   state.motes = createMotes(TARGET_COUNT);
+  state.bobbins = createBobbins();
   placeMotes(state.motes);
   updateScore();
   setStatus("Exploring", true);
@@ -121,6 +195,7 @@ function resetGame() {
   state.score = 0;
   state.elapsed = 0;
   state.motes = [];
+  state.bobbins = createBobbins();
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   keysDown.clear();
@@ -192,6 +267,7 @@ function collectMotes() {
 function update(deltaTime) {
   if (state.mode !== "playing") return;
   state.elapsed += deltaTime;
+  updateBobbins(deltaTime);
   movePlayer(deltaTime);
   collectMotes();
 }
@@ -396,6 +472,61 @@ function drawBobbinRail(y, index) {
   context.restore();
 }
 
+function drawBobbin(bobbin) {
+  const x = getRailX(bobbin.currentPosition);
+  const y = getRailY(bobbin.currentPosition.rail);
+  const isLocked = bobbin.locked;
+
+  context.save();
+  context.translate(x, y);
+  context.shadowColor = bobbin.color;
+  context.shadowBlur = isLocked ? 7 : 14;
+  context.fillStyle = bobbin.color;
+  context.beginPath();
+  context.ellipse(0, -9, 9, 4, 0, 0, Math.PI * 2);
+  context.fill();
+  context.fillRect(-7, -9, 14, 18);
+  context.beginPath();
+  context.ellipse(0, 9, 9, 4, 0, 0, Math.PI * 2);
+  context.fill();
+
+  context.shadowBlur = 0;
+  context.strokeStyle = isLocked ? "rgba(244, 238, 220, 0.8)" : "rgba(255, 255, 255, 0.72)";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(-5, -6);
+  context.lineTo(5, -6);
+  context.moveTo(-5, 6);
+  context.lineTo(5, 6);
+  context.stroke();
+
+  context.fillStyle = "#182033";
+  context.font = "bold 12px system-ui, sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(bobbin.charge > 0 ? "+" : "−", 0, 0);
+
+  if (isLocked) {
+    context.strokeStyle = "#f4e4b7";
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.arc(0, -15, 3, Math.PI, 0);
+    context.stroke();
+    context.fillStyle = "#f4e4b7";
+    context.fillRect(-3, -15, 6, 5);
+  }
+
+  context.fillStyle = "rgba(235, 231, 245, 0.72)";
+  context.font = "7px Consolas, monospace";
+  context.textBaseline = "top";
+  context.fillText(bobbin.id.slice(-3), 0, 15);
+  context.restore();
+}
+
+function drawBobbins() {
+  state.bobbins.forEach(drawBobbin);
+}
+
 function drawEnvironment() {
   const { width, height } = state;
   const night = context.createLinearGradient(0, 0, 0, height);
@@ -417,6 +548,7 @@ function drawEnvironment() {
   drawBalconies();
   drawBobbinRail(height * 0.43, 1);
   drawBobbinRail(height * 0.68, 2);
+  drawBobbins();
 
   const floor = context.createLinearGradient(0, height * 0.82, 0, height);
   floor.addColorStop(0, "rgba(26, 31, 48, 0)");
@@ -499,11 +631,11 @@ function drawOverlay() {
     context.fillStyle = "rgba(16, 18, 31, 0.18)";
     context.fillRect(0, 0, state.width, state.height);
     context.fillStyle = "#e9e3ff";
-    context.font = "600 15px Manrope, sans-serif";
-    context.fillText(state.mode === "complete" ? "FIELD STUDY COMPLETE" : "THE NIGHT SKY IS YOURS", state.width / 2, state.height / 2 + 54);
+    context.font = "600 14px system-ui, sans-serif";
+    context.fillText(state.mode === "complete" ? "FIELD STUDY COMPLETE" : "THE NIGHT SKY IS YOURS", state.width / 2, state.height * 0.2);
     context.fillStyle = "rgba(219, 216, 236, 0.65)";
-    context.font = "11px 'DM Sans', sans-serif";
-    context.fillText("Collect five motes of starlight", state.width / 2, state.height / 2 + 73);
+    context.font = "11px system-ui, sans-serif";
+    context.fillText("Collect five motes of starlight", state.width / 2, state.height * 0.2 + 19);
   } else if (state.mode === "paused") {
     context.fillStyle = "rgba(16, 18, 31, 0.38)";
     context.fillRect(0, 0, state.width, state.height);
@@ -578,5 +710,6 @@ window.addEventListener("blur", () => {
 });
 window.addEventListener("resize", resizeCanvas);
 bindDirectionButtons();
+state.bobbins = createBobbins();
 resizeCanvas();
 requestAnimationFrame(frame);
