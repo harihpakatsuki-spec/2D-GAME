@@ -107,6 +107,9 @@ function createBobbins() {
       assignedTarget: { rail: layout.targetRail, x: layout.targetX },
       movementState: layout.locked ? "locked" : "idle",
       locked: layout.locked,
+      alignmentConfirmed: layout.locked
+        && layout.rail === layout.targetRail
+        && layout.x === layout.targetX,
       color: BOBBIN_CHARGE_COLORS[chargeType][index % 3],
       movementStartPosition: { rail: layout.rail, x: layout.x },
       movementProgress: 0,
@@ -228,28 +231,17 @@ function requestBobbinMove(bobbin, target) {
     Math.abs(target.x - bobbin.currentPosition.x) / 0.35,
     Math.abs(target.rail - bobbin.currentPosition.rail) * 0.9
   );
+  bobbin.alignmentConfirmed = false;
   bobbin.movementState = "moving";
+  const complete = updatePatternProgress();
+  if (!complete && statusElement.textContent === "Pattern complete") setStatus("Exploring", true);
   return true;
-}
-
-function chooseBobbinTarget(bobbin) {
-  if (isBobbinAligned(bobbin)) {
-    bobbin.movementState = "aligned";
-    return;
-  }
-  if (!requestBobbinMove(bobbin, bobbin.assignedTarget)) bobbin.waitTime = 1.5;
 }
 
 function updateBobbins(deltaTime) {
   state.bobbins.forEach((bobbin) => {
     bobbin.confirmationTime = Math.max(0, bobbin.confirmationTime - deltaTime);
-    if (bobbin.locked || bobbin.movementState === "aligned") return;
-
-    if (bobbin.movementState === "idle") {
-      bobbin.waitTime -= deltaTime;
-      if (bobbin.waitTime <= 0) chooseBobbinTarget(bobbin);
-      return;
-    }
+    if (bobbin.locked || bobbin.movementState !== "moving") return;
 
     bobbin.movementProgress = Math.min(1, bobbin.movementProgress + deltaTime / bobbin.movementDuration);
     const progress = bobbin.movementProgress;
@@ -277,14 +269,9 @@ function updateBobbins(deltaTime) {
       bobbin.currentPosition = { ...bobbin.targetPosition };
       bobbin.movementProgress = 0;
       bobbin.movementState = isBobbinAligned(bobbin) ? "aligned" : "idle";
-      bobbin.waitTime = 0.7;
-      if (bobbin.movementState === "aligned") {
+      if (isAtAssignedTarget(bobbin)) {
         bobbin.confirmationTime = 1.5;
-        const complete = updatePatternProgress();
-        setMessage(complete
-          ? "Seam pattern complete. Every bobbin is aligned with its target."
-          : `Bobbin ${bobbin.id.slice(-3)} aligned. ${patternProgressElement.textContent} on target.`);
-        if (complete) setStatus("Pattern complete", true);
+        setMessage(`Bobbin ${bobbin.id.slice(-3)} reached its seam mark. Press Enter to confirm alignment.`);
       }
     }
   });
@@ -311,14 +298,17 @@ function startGame() {
     return;
   }
 
+  const isNewStudy = state.mode === "complete";
   state.mode = "playing";
   state.score = 0;
   state.elapsed = 0;
   state.player.x = state.width / 2;
   state.player.y = state.height / 2;
   state.motes = createMotes(TARGET_COUNT);
-  state.selectedBobbinId = null;
-  state.bobbins = createBobbins();
+  if (isNewStudy) {
+    state.selectedBobbinId = null;
+    state.bobbins = createBobbins();
+  }
   state.railFeedback = null;
   updatePatternProgress();
   updateSelectedBobbinHud();
@@ -371,6 +361,10 @@ function updateScore() {
 }
 
 function isBobbinAligned(bobbin) {
+  return bobbin.alignmentConfirmed && isAtAssignedTarget(bobbin);
+}
+
+function isAtAssignedTarget(bobbin) {
   return Math.abs(bobbin.currentPosition.rail - bobbin.assignedTarget.rail) < 0.0001
     && Math.abs(bobbin.currentPosition.x - bobbin.assignedTarget.x) < 0.0001;
 }
@@ -409,14 +403,16 @@ function updateSelectedBobbinHud() {
   selectionTitleElement.textContent = `Bobbin ${bobbin.id}`;
   const movementLabel = bobbin.locked
     ? "Locked"
-    : bobbin.movementState === "aligned"
+    : isBobbinAligned(bobbin)
       ? "Aligned"
       : bobbin.movementState === "moving"
         ? "Moving"
-        : "Waiting";
+        : isAtAssignedTarget(bobbin)
+          ? "At seam · Press Enter"
+          : "Waiting";
   selectionStateElement.textContent = `${movementLabel}${bobbin.locked && isBobbinAligned(bobbin) ? " · On target" : ""}`;
   selectionStateElement.classList.toggle("state-locked", bobbin.locked);
-  selectionStateElement.classList.toggle("state-aligned", !bobbin.locked && bobbin.movementState === "aligned");
+  selectionStateElement.classList.toggle("state-aligned", isBobbinAligned(bobbin));
   selectedIdElement.textContent = bobbin.id;
   selectedChargeElement.textContent = bobbin.charge > 0 ? "+1 · Positive" : "−1 · Negative";
   selectedChargeElement.classList.toggle("charge-positive", bobbin.charge > 0);
@@ -446,6 +442,107 @@ function selectBobbinAtPointer(event) {
   state.selectedBobbinId = bobbin ? bobbin.item.id : null;
   updateSelectedBobbinHud();
   draw();
+}
+
+function clearBobbinSelection() {
+  state.selectedBobbinId = null;
+  updateSelectedBobbinHud();
+  draw();
+}
+
+function moveSelectedBobbin(direction) {
+  const bobbin = state.bobbins.find((item) => item.id === state.selectedBobbinId);
+  if (!bobbin) {
+    setMessage("Select a bobbin before using the rail controls.");
+    return false;
+  }
+  if (state.mode === "paused") {
+    setMessage("Resume the study before moving bobbins.");
+    return false;
+  }
+  if (state.mode === "complete") {
+    setMessage("Begin a new study before moving bobbins.");
+    return false;
+  }
+  if (bobbin.locked) {
+    showRailFeedback(bobbin, bobbin.assignedTarget, "locked");
+    return false;
+  }
+  if (bobbin.movementState === "moving") {
+    showRailFeedback(bobbin, bobbin.targetPosition, "already-moving");
+    return false;
+  }
+
+  let target;
+  if (direction === "left" || direction === "right") {
+    const currentIndex = BOBBIN_TRACK_POSITIONS.findIndex(
+      (position) => Math.abs(position - bobbin.currentPosition.x) < 0.0001
+    );
+    const nextIndex = currentIndex + (direction === "left" ? -1 : 1);
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= BOBBIN_TRACK_POSITIONS.length) {
+      setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the horizontal rail boundary.`);
+      return false;
+    }
+    target = {
+      rail: Math.round(bobbin.currentPosition.rail),
+      x: BOBBIN_TRACK_POSITIONS[nextIndex]
+    };
+  } else {
+    const currentIndex = BOBBIN_RAILS.indexOf(Math.round(bobbin.currentPosition.rail));
+    const nextIndex = currentIndex + (direction === "up" ? -1 : 1);
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= BOBBIN_RAILS.length) {
+      setMessage(`Bobbin ${bobbin.id.slice(-3)} is at the vertical rail boundary.`);
+      return false;
+    }
+    target = {
+      rail: BOBBIN_RAILS[nextIndex],
+      x: bobbin.currentPosition.x
+    };
+  }
+
+  if (state.mode === "ready") startGame();
+  if (!requestBobbinMove(bobbin, target)) return false;
+  setMessage(`Moving bobbin ${bobbin.id.slice(-3)} to ${formatBobbinPosition(target)}.`);
+  updateSelectedBobbinHud();
+  return true;
+}
+
+function confirmBobbinAlignment() {
+  const bobbin = state.bobbins.find((item) => item.id === state.selectedBobbinId);
+  if (!bobbin) {
+    setMessage("Select a bobbin before confirming seam alignment.");
+    return false;
+  }
+  if (bobbin.locked && isBobbinAligned(bobbin)) {
+    setMessage(`Bobbin ${bobbin.id.slice(-3)} is locked and already aligned.`);
+    return true;
+  }
+  if (bobbin.movementState === "moving") {
+    setMessage(`Wait for bobbin ${bobbin.id.slice(-3)} to stop before confirming alignment.`);
+    return false;
+  }
+  if (!isAtAssignedTarget(bobbin)) {
+    state.railFeedback = {
+      rail: bobbin.assignedTarget.rail,
+      x: bobbin.assignedTarget.x,
+      reason: "alignment-required",
+      timeRemaining: 2
+    };
+    setMessage(`Bobbin ${bobbin.id.slice(-3)} is not at its seam target. Move to ${formatBobbinPosition(bobbin.assignedTarget)}.`);
+    return false;
+  }
+
+  bobbin.alignmentConfirmed = true;
+  bobbin.movementState = "aligned";
+  bobbin.confirmationTime = 1.5;
+  const complete = updatePatternProgress();
+  setMessage(complete
+    ? "Seam pattern complete. Every bobbin is aligned with its target."
+    : `Bobbin ${bobbin.id.slice(-3)} aligned. ${patternProgressElement.textContent} on target.`);
+  if (complete) setStatus("Pattern complete", true);
+  updateSelectedBobbinHud();
+  draw();
+  return true;
 }
 
 function setStatus(label, isActive) {
@@ -794,7 +891,8 @@ function drawBobbinTargets() {
     const x = getRailX(bobbin.assignedTarget);
     const y = getRailY(bobbin.assignedTarget.rail);
     const aligned = isBobbinAligned(bobbin);
-    const color = aligned ? "#a7e7ce" : bobbin.color;
+    const atTarget = isAtAssignedTarget(bobbin);
+    const color = aligned ? "#a7e7ce" : atTarget ? "#ffe39b" : bobbin.color;
     const pulse = aligned ? 1 : 1 + Math.sin(state.elapsed * 3 + bobbin.id.length) * 0.08;
 
     context.save();
@@ -817,14 +915,15 @@ function drawBobbinTargets() {
     context.stroke();
     context.font = "7px Consolas, monospace";
     context.textAlign = "center";
-    context.fillText(aligned ? "ALIGNED" : `SEAM ${bobbin.id.slice(-3)}`, x, y - 19);
+    const markerLabel = aligned ? "ALIGNED" : atTarget ? "PRESS ENTER" : `SEAM ${bobbin.id.slice(-3)}`;
+    context.fillText(markerLabel, x, y - 19);
     context.restore();
   });
 }
 
 function drawBobbinAlignmentLines() {
   state.bobbins.forEach((bobbin) => {
-    if (isBobbinAligned(bobbin)) return;
+    if (isAtAssignedTarget(bobbin)) return;
     context.save();
     context.globalAlpha = 0.22;
     context.strokeStyle = bobbin.color;
@@ -862,7 +961,12 @@ function drawRailFeedback() {
   context.shadowBlur = 0;
   context.font = "bold 8px Consolas, monospace";
   context.textAlign = "center";
-  context.fillText(feedback.reason === "charge-conflict" ? "CHARGE CONFLICT" : "MOVE REJECTED", x, y - 22);
+  const label = feedback.reason === "charge-conflict"
+    ? "CHARGE CONFLICT"
+    : feedback.reason === "alignment-required"
+      ? "ALIGN AT SEAM"
+      : "MOVE REJECTED";
+  context.fillText(label, x, y - 22);
   context.restore();
 }
 
@@ -1009,13 +1113,25 @@ function frame(timestamp) {
 function handleKeyDown(event) {
   if (directions[event.code]) {
     event.preventDefault();
+    if (state.selectedBobbinId && event.code.startsWith("Arrow")) {
+      if (!event.repeat) moveSelectedBobbin(directions[event.code]);
+      return;
+    }
     keysDown.add(event.code);
   }
   if (event.code === "Space" && !event.repeat) {
     event.preventDefault();
     startGame();
   }
-  if (event.code === "Escape") pauseGame();
+  if (event.code === "Enter" && !event.repeat) {
+    event.preventDefault();
+    confirmBobbinAlignment();
+  }
+  if (event.code === "Escape" && !event.repeat) {
+    event.preventDefault();
+    if (state.selectedBobbinId) clearBobbinSelection();
+    else pauseGame();
+  }
 }
 
 function handleKeyUp(event) {
@@ -1031,10 +1147,17 @@ function bindDirectionButtons() {
     };
     button.addEventListener("pointerdown", (event) => {
       event.preventDefault();
-      heldDirections.add(direction);
       button.classList.add("is-pressed");
       button.setPointerCapture(event.pointerId);
+      if (state.selectedBobbinId) {
+        moveSelectedBobbin(direction);
+        return;
+      }
+      heldDirections.add(direction);
       if (state.mode === "ready") startGame();
+    });
+    button.addEventListener("click", (event) => {
+      if (event.detail === 0 && state.selectedBobbinId) moveSelectedBobbin(direction);
     });
     button.addEventListener("pointerup", release);
     button.addEventListener("pointercancel", release);
