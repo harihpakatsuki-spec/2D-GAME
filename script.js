@@ -2,6 +2,7 @@
 
 const canvas = document.querySelector("#game-canvas");
 const context = canvas.getContext("2d");
+const canvasWrapElement = document.querySelector(".canvas-wrap");
 const scoreElement = document.querySelector("#score");
 const patternProgressElement = document.querySelector("#pattern-progress");
 const levelTimerElement = document.querySelector("#level-timer");
@@ -18,6 +19,17 @@ const messageElement = document.querySelector("#message");
 const startButton = document.querySelector("#start-button");
 const resetButton = document.querySelector("#reset-button");
 const stitchButton = document.querySelector("#stitch-button");
+const resultOverlayElement = document.querySelector("#result-overlay");
+const resultKickerElement = document.querySelector("#result-kicker");
+const resultTitleElement = document.querySelector("#result-title");
+const resultMessageElement = document.querySelector("#result-message");
+const resultTimeElement = document.querySelector("#result-time");
+const resultSpoolElement = document.querySelector("#result-spool");
+const resultSeamsElement = document.querySelector("#result-seams");
+const resultMotesElement = document.querySelector("#result-motes");
+const nextLevelNoteElement = document.querySelector("#next-level-note");
+const nextLevelButton = document.querySelector("#next-level-button");
+const resultRestartButton = document.querySelector("#result-restart-button");
 
 const TARGET_COUNT = 5;
 const LEVEL_DURATION = 180;
@@ -67,6 +79,7 @@ const state = {
   patternComplete: false,
   selectedBobbinId: null,
   tutorialCompletedAt: null,
+  victoryElapsed: 0,
   penumbraEventKey: ""
 };
 
@@ -413,10 +426,11 @@ function updateBobbins(deltaTime) {
         bobbin.confirmationTime = 1.5;
         const complete = updatePatternProgress();
         const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
-        setMessage(complete
-          ? `Both seams stitched. Tutorial complete; the penumbra remains calm for ${PENUMBRA_POST_TUTORIAL_GRACE} seconds. Watch for warning bands.`
-          : `Seam ${stitchedCount}/${state.bobbins.length} stitched. Select the other bobbin and follow its target in the HUD.`);
-        if (complete) setStatus("Pattern complete", true);
+        if (complete) {
+          completeLevel();
+        } else {
+          setMessage(`Seam ${stitchedCount}/${state.bobbins.length} stitched. Select the other bobbin and follow its target in the HUD.`);
+        }
       }
       return;
     }
@@ -469,6 +483,7 @@ function placeMotes(motes) {
 }
 
 function startGame() {
+  if (state.mode === "complete") return;
   enableGameAudio();
   if (state.mode === "playing") {
     pauseGame();
@@ -483,10 +498,13 @@ function startGame() {
     return;
   }
 
-  const isNewStudy = state.mode === "complete" || state.mode === "depleted";
+  const isNewStudy = state.mode === "depleted";
   state.mode = "playing";
+  hideResultScreen();
+  startButton.disabled = false;
   state.score = 0;
   state.elapsed = 0;
+  state.victoryElapsed = 0;
   state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
   state.remainingTime = LEVEL_DURATION;
@@ -523,8 +541,11 @@ function pauseGame() {
 
 function resetGame() {
   state.mode = "ready";
+  hideResultScreen();
+  startButton.disabled = false;
   state.score = 0;
   state.elapsed = 0;
+  state.victoryElapsed = 0;
   state.tutorialCompletedAt = null;
   state.penumbraEventKey = "";
   state.remainingTime = LEVEL_DURATION;
@@ -556,8 +577,79 @@ function endLevel() {
   heldDirections.clear();
   setStatus("Spool empty", false);
   setMessage("The spool is depleted. Restart the level to try again.");
-  startButton.innerHTML = 'Restart level <span aria-hidden="true">↻</span>';
+  startButton.textContent = "Spool depleted";
+  startButton.disabled = true;
   updateSelectedBobbinHud();
+  showResultScreen("failure");
+}
+
+function hideResultScreen() {
+  const wasVisible = !resultOverlayElement.hidden;
+  resultOverlayElement.hidden = true;
+  resultOverlayElement.classList.remove("is-victory", "is-failure");
+  canvasWrapElement.classList.remove("is-result");
+  nextLevelNoteElement.hidden = true;
+  nextLevelButton.hidden = true;
+  nextLevelButton.disabled = false;
+  nextLevelButton.textContent = "Next Level";
+  resultRestartButton.hidden = true;
+  if (wasVisible) resizeCanvas();
+}
+
+function showResultScreen(result) {
+  const isVictory = result === "victory";
+  const stitchedCount = state.bobbins.filter(isBobbinStitched).length;
+  resultOverlayElement.classList.toggle("is-victory", isVictory);
+  resultOverlayElement.classList.toggle("is-failure", !isVictory);
+  resultKickerElement.textContent = isVictory ? "Level 01 · Observatory record" : "Level 01 · Study ended";
+  resultTitleElement.textContent = isVictory ? "Seam complete" : "Spool depleted";
+  resultMessageElement.textContent = isVictory
+    ? "Every assigned seam was stitched before the spool ran out."
+    : "The spool emptied before every assigned seam was stitched. Reset and try again.";
+  resultTimeElement.textContent = formatDuration(state.elapsed);
+  resultSpoolElement.textContent = formatDuration(Math.ceil(state.remainingTime));
+  resultSeamsElement.textContent = `${stitchedCount}/${state.bobbins.length}`;
+  resultMotesElement.textContent = `${state.score}/${TARGET_COUNT}`;
+  nextLevelButton.hidden = !isVictory;
+  resultRestartButton.hidden = isVictory;
+  canvasWrapElement.classList.add("is-result");
+  resizeCanvas();
+  resultOverlayElement.hidden = false;
+  (isVictory ? nextLevelButton : resultRestartButton).focus();
+}
+
+function completeLevel() {
+  if (state.mode !== "playing" || !state.patternComplete) return;
+  state.mode = "complete";
+  state.victoryElapsed = 0;
+  state.penumbraEventKey = "";
+  updatePenumbraNotice();
+  keysDown.clear();
+  heldDirections.clear();
+  setStatus("Level complete", true);
+  setMessage("Every seam is stitched. Level 01 is complete.");
+  startButton.textContent = "Level complete";
+  startButton.disabled = true;
+  showResultScreen("victory");
+}
+
+function formatDuration(seconds) {
+  const totalSeconds = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainder = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
+function showNextLevelComingSoon() {
+  if (state.mode !== "complete") return;
+  nextLevelNoteElement.textContent = "More levels are coming soon.";
+  nextLevelNoteElement.hidden = false;
+}
+
+function restartLevel() {
+  resetGame();
+  startGame();
+  startButton.focus();
 }
 
 function updateTimerDisplay() {
@@ -875,6 +967,10 @@ function update(deltaTime) {
     state.railFeedback.timeRemaining -= deltaTime;
     if (state.railFeedback.timeRemaining <= 0) state.railFeedback = null;
   }
+  if (state.mode === "complete") {
+    state.victoryElapsed += deltaTime;
+    return;
+  }
   if (state.mode !== "playing") return;
   state.elapsed += deltaTime;
   state.remainingTime = Math.max(0, state.remainingTime - deltaTime);
@@ -885,6 +981,7 @@ function update(deltaTime) {
   }
   updatePenumbraNotice();
   updateBobbins(deltaTime);
+  if (state.mode !== "playing") return;
   movePlayer(deltaTime);
   collectMotes();
 }
@@ -1486,28 +1583,55 @@ function drawPlayer() {
   context.restore();
 }
 
+function drawVictoryAnimation() {
+  if (state.mode !== "complete") return;
+  const centerX = state.width / 2;
+  const centerY = state.height * 0.52;
+  const maxRadius = Math.min(state.width, state.height) * 0.56;
+
+  context.save();
+  context.setLineDash([4, 7]);
+  for (let ring = 0; ring < 3; ring += 1) {
+    const progress = (state.victoryElapsed * 0.42 + ring / 3) % 1;
+    context.globalAlpha = (1 - progress) * 0.42;
+    context.strokeStyle = ring % 2 === 0 ? "#ffe39b" : "#c1a8ff";
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.arc(centerX, centerY, 18 + progress * maxRadius, 0, Math.PI * 2);
+    context.stroke();
+  }
+  context.setLineDash([]);
+
+  for (let sparkle = 0; sparkle < 24; sparkle += 1) {
+    const angle = (sparkle / 24) * Math.PI * 2 + state.victoryElapsed * 0.32;
+    const pulse = 0.5 + Math.sin(state.victoryElapsed * 3 + sparkle) * 0.5;
+    const x = centerX + Math.cos(angle) * state.width * 0.34;
+    const y = centerY + Math.sin(angle) * state.height * 0.27;
+    context.globalAlpha = 0.3 + pulse * 0.65;
+    context.fillStyle = sparkle % 3 === 0 ? "#ffe39b" : "#d6c9ff";
+    context.shadowColor = context.fillStyle;
+    context.shadowBlur = 10;
+    context.beginPath();
+    context.arc(x, y, 1.2 + pulse * 1.8, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
 function drawOverlay() {
-  if (state.mode === "playing") return;
+  if (state.mode === "playing" || state.mode === "complete" || state.mode === "depleted") return;
   context.save();
   context.textAlign = "center";
-  if (state.mode === "ready" || state.mode === "complete" || state.mode === "depleted") {
+  if (state.mode === "ready") {
     context.fillStyle = "rgba(16, 18, 31, 0.18)";
     context.fillRect(0, 0, state.width, state.height);
     context.fillStyle = "#e9e3ff";
     context.font = "600 14px system-ui, sans-serif";
-    const heading = state.mode === "depleted"
-      ? "SPOOL SUPPLY DEPLETED"
-      : state.mode === "complete"
-        ? "SEAM LESSON COMPLETE"
-        : "LEVEL 01 · TUTORIAL";
+    const heading = "LEVEL 01 · TUTORIAL";
     context.fillText(heading, state.width / 2, state.height * 0.2);
     context.fillStyle = "rgba(219, 216, 236, 0.65)";
     context.font = "11px system-ui, sans-serif";
-    const instruction = state.mode === "depleted"
-      ? "Restart the level for a fresh spool"
-      : state.mode === "complete"
-        ? "Both bobbin seams are stitched"
-        : "Select a bobbin, follow its target, then stitch the seam";
+    const instruction = "Select a bobbin, follow its target, then stitch the seam";
     context.fillText(instruction, state.width / 2, state.height * 0.2 + 19);
   } else if (state.mode === "paused") {
     context.fillStyle = "rgba(16, 18, 31, 0.38)";
@@ -1522,6 +1646,7 @@ function drawOverlay() {
 function draw() {
   if (!state.width || !state.height) return;
   drawEnvironment();
+  drawVictoryAnimation();
   drawRailFeedback();
   drawOrbit();
   state.motes.forEach(drawMote);
@@ -1596,6 +1721,8 @@ function bindDirectionButtons() {
 startButton.addEventListener("click", startGame);
 resetButton.addEventListener("click", resetGame);
 stitchButton.addEventListener("click", stitchSelectedBobbin);
+nextLevelButton.addEventListener("click", showNextLevelComingSoon);
+resultRestartButton.addEventListener("click", restartLevel);
 canvas.addEventListener("pointerdown", (event) => {
   event.preventDefault();
   selectBobbinAtPointer(event);
